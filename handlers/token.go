@@ -81,7 +81,7 @@ func (h *Handler) RefreshAllAccounts(ctx context.Context) {
 	}
 
 	for _, acc := range accounts {
-		if acc.RefreshToken == "" {
+		if acc.RefreshToken == "" || acc.RefreshToken == acc.Token {
 			if acc.Token == "" {
 				log.Printf("account %s (%s): missing access and refresh tokens", acc.ID, acc.Name)
 			}

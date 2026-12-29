@@ -54,6 +54,8 @@ type Handler struct {
 
 	refreshMu    sync.Mutex
 	refreshLocks map[string]*sync.Mutex
+
+	v2 *v2Runtime
 }
 
 func NewHandlers(store *config.Store, templateFs embed.FS) *Handler {
@@ -75,6 +77,7 @@ func NewHandlers(store *config.Store, templateFs embed.FS) *Handler {
 		placeOwners:   make(map[string]string),
 		cameraOwners:  make(map[string]string),
 		refreshLocks:  make(map[string]*sync.Mutex),
+		v2:            newV2Runtime(),
 	}
 }
 
@@ -82,12 +85,14 @@ func NewHandlers(store *config.Store, templateFs embed.FS) *Handler {
 func (h *Handler) SetHTTPClient(client *http.Client) {
 	if client != nil {
 		h.httpClient = client
+		h.syncProptechTransportLocked()
 	}
 }
 
 // SetAPIBaseURL overrides the Dom.ru API base URL (primarily for tests).
 func (h *Handler) SetAPIBaseURL(baseURL string) {
 	h.apiBaseURL = strings.TrimRight(baseURL, "/")
+	h.syncProptechTransportLocked()
 }
 
 // SetHANetworkURL overrides the Home Assistant supervisor URL (primarily for tests).
@@ -296,7 +301,6 @@ func (h *Handler) ownerForCamera(cameraID string) string {
 
 func (h *Handler) clearAccountOwnership(accountID string) {
 	h.ownerMu.Lock()
-	defer h.ownerMu.Unlock()
 	for k, v := range h.placeOwners {
 		if v == accountID {
 			delete(h.placeOwners, k)
@@ -307,6 +311,8 @@ func (h *Handler) clearAccountOwnership(accountID string) {
 			delete(h.cameraOwners, k)
 		}
 	}
+	h.ownerMu.Unlock()
+	h.clearV2AccountOwnership(accountID)
 }
 
 func wantsAllAccounts(r *http.Request) bool {

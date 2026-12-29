@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -48,7 +49,15 @@ func (h *Handler) v2CameraStreamHandler(w http.ResponseWriter, r *http.Request) 
 
 	rtspURL := ""
 	if h.isGo2RTCEnabled() {
-		if client := h.StreamManager().Client(); client != nil {
+		sm := h.StreamManager()
+		target := go2rtc.CameraTarget{
+			CameraID:  cameraID,
+			AccountID: acc.ID,
+			PlaceID:   placeID,
+		}
+		if _, ensureErr := sm.EnsureStreamWithURL(r.Context(), target, streamURL); ensureErr != nil {
+			log.Printf("go2rtc on-demand EnsureStream failed for camera %s: %v", cameraID, ensureErr)
+		} else if client := sm.Client(); client != nil {
 			rtspURL = client.SanitizedRTSPURL(go2rtc.StreamName(cameraID))
 		}
 	}

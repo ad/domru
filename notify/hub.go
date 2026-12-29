@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -60,7 +61,7 @@ type Options struct {
 	DeliveryWorkers int
 
 	// CheckOrigin customizes the gorilla/websocket Upgrader.CheckOrigin check.
-	// Defaults to allowing all origins (required for HA Ingress and LAN UIs).
+	// Defaults to CheckSameOrigin (allows empty Origin or Origin host matching r.Host).
 	CheckOrigin func(r *http.Request) bool
 
 	// Logger receives redacted warning/error messages. Defaults to log.Printf.
@@ -100,6 +101,7 @@ type EventHub struct {
 
 	mu                sync.RWMutex
 	closed            bool
+	subsClosed        bool
 	settings          config.NotificationSettings
 	supervisorToken   string
 	supervisorBaseURL string
@@ -161,7 +163,7 @@ func NewEventHub(opts Options) *EventHub {
 
 	checkOrigin := opts.CheckOrigin
 	if checkOrigin == nil {
-		checkOrigin = func(*http.Request) bool { return true }
+		checkOrigin = CheckSameOrigin
 	}
 
 	logf := opts.Logger
@@ -348,9 +350,24 @@ func (h *EventHub) Subscribe() (<-chan Event, func()) {
 	return out, unsub
 }
 
+// CheckSameOrigin validates WebSocket Origin headers against r.Host to protect
+// against Cross-Site WebSocket Hijacking (CSWSH). Empty Origin headers
+// (non-browser clients) are permitted.
+func CheckSameOrigin(r *http.Request) bool {
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	if origin == "" {
+		return true
+	}
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	return strings.EqualFold(u.Host, r.Host)
+}
+
 func (h *EventHub) subscribeRaw() (*subscriber, func(), bool) {
 	h.mu.Lock()
-	if h.closed {
+	if h.closed || h.subsClosed {
 		h.mu.Unlock()
 		return nil, func() {}, false
 	}
@@ -553,6 +570,24 @@ func (h *EventHub) writeWSClose(conn *websocket.Conn) {
 	_ = conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
 }
 
+// CloseSubscribers closes all active SSE, WebSocket, and channel subscriber
+// streams immediately and stops accepting new subscribers, while leaving
+// external HA Supervisor and webhook delivery workers running until Shutdown.
+// Call this before http.Server.Shutdown so long-lived SSE/WS handlers exit
+// promptly without waiting for the HTTP shutdown deadline.
+func (h *EventHub) CloseSubscribers() {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	h.subsClosed = true
+	for id, sub := range h.subs {
+		delete(h.subs, id)
+		close(sub.ch)
+	}
+	h.mu.Unlock()
+}
+
 // Shutdown stops accepting new subscribers and events, closes all active
 // subscriber streams, and waits for queued HA Supervisor and webhook deliveries
 // to finish until ctx expires. If ctx expires first, remaining in-flight HTTP
@@ -602,6 +637,7 @@ func (h *EventHub) closeChannels() {
 		return
 	}
 	h.closed = true
+	h.subsClosed = true
 	for id, sub := range h.subs {
 		delete(h.subs, id)
 		close(sub.ch)

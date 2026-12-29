@@ -93,8 +93,9 @@ func ParseSDP(body string) *SDP {
 }
 
 // ExtractAudioOffer extracts remote RTP IP, port, and G.711 payload type
-// (preferring PCMU=0 / PCMA=8 when offered, or first numeric payload type)
-// from an SDP offer body. Returns (nil, false) if unusable.
+// (preferring PCMU=0 whenever offered, falling back to PCMA=8 when PCMU is
+// absent, or first numeric payload type otherwise) from an SDP offer body.
+// Returns (nil, false) if unusable.
 func ExtractAudioOffer(body string) (*AudioOffer, bool) {
 	sdp := ParseSDP(body)
 	var audio *MediaDesc
@@ -116,27 +117,48 @@ func ExtractAudioOffer(body string) (*AudioOffer, bool) {
 		return nil, false
 	}
 
-	// Pick first format if it is PCMU(0) or PCMA(8) (exact parity with reference
-	// _media_from_offer), otherwise scan for 0 or 8, otherwise fall back to first numeric.
-	pt, err := strconv.Atoi(audio.Formats[0])
-	if err != nil {
+	// Prefer PCMU(0) whenever present in audio.Formats, falling back to PCMA(8)
+	// when PCMU is absent, and otherwise the first valid numeric payload type.
+	var (
+		hasPCMU  bool
+		hasPCMA  bool
+		firstPT  int
+		hasFirst bool
+	)
+	for _, f := range audio.Formats {
+		cand, err := strconv.Atoi(f)
+		if err != nil {
+			continue
+		}
+		if !hasFirst {
+			firstPT = cand
+			hasFirst = true
+		}
+		if cand == PayloadTypePCMU {
+			hasPCMU = true
+			break
+		}
+		if cand == PayloadTypePCMA {
+			hasPCMA = true
+		}
+	}
+	if !hasFirst {
 		return nil, false
 	}
-	if pt != PayloadTypePCMU && pt != PayloadTypePCMA {
-		for _, f := range audio.Formats[1:] {
-			if cand, cErr := strconv.Atoi(f); cErr == nil && (cand == PayloadTypePCMU || cand == PayloadTypePCMA) {
-				pt = cand
-				break
-			}
-		}
+	pt := firstPT
+	switch {
+	case hasPCMU:
+		pt = PayloadTypePCMU
+	case hasPCMA:
+		pt = PayloadTypePCMA
 	}
 
 	codec := sdp.RTPMap[strconv.Itoa(pt)]
 	if codec == "" {
-		if pt == PayloadTypePCMU {
-			codec = "PCMU/8000"
-		} else {
+		if pt == PayloadTypePCMA {
 			codec = "PCMA/8000"
+		} else {
+			codec = "PCMU/8000"
 		}
 	}
 

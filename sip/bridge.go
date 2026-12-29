@@ -479,17 +479,38 @@ func (b *AudioBridge) Stop() error {
 		}
 		b.stdinMu.Unlock()
 
-		done := make(chan struct{})
+		// Bounded watchdog in case the child ignores cancel/stdin EOF and keeps stdout open.
+		stopKill := make(chan struct{})
+		killDone := make(chan struct{})
+		go func() {
+			defer close(killDone)
+			t := time.NewTimer(2 * time.Second)
+			defer t.Stop()
+			select {
+			case <-stopKill:
+			case <-t.C:
+				_ = proc.Kill()
+			}
+		}()
+
+		// Wait for broadcastLoop (and all bridge goroutines) to finish reading
+		// stdout to EOF BEFORE calling proc.Wait(), per os/exec.Cmd.StdoutPipe().
+		b.wg.Wait()
+		close(stopKill)
+		<-killDone
+
+		waitDone := make(chan struct{})
 		go func() {
 			_ = proc.Wait()
-			close(done)
+			close(waitDone)
 		}()
 		select {
-		case <-done:
+		case <-waitDone:
 		case <-time.After(2 * time.Second):
 			_ = proc.Kill()
-			<-done
+			<-waitDone
 		}
+		return nil
 	}
 
 	b.wg.Wait()

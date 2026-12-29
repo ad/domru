@@ -148,13 +148,102 @@ func TestV2AuthMiddleware(t *testing.T) {
 		t.Fatalf("expected 200 with valid Bearer, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	// HA Ingress bypass -> 200 without API key.
+	// Trusted HA Ingress bypass (172.30.32.2) -> 200 without API key.
 	req = httptest.NewRequest(http.MethodGet, "/v2/status", nil)
+	req.RemoteAddr = "172.30.32.2:12345"
 	req.Header.Set("X-Ingress-Path", "/api/hassio_ingress/abcdef")
 	rec = httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200 with X-Ingress-Path bypass, got %d: %s", rec.Code, rec.Body.String())
+		t.Fatalf("expected 200 with trusted HA Ingress bypass, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Spoofed X-Ingress-Path from an untrusted LAN IP -> MUST return 401!
+	req = httptest.NewRequest(http.MethodGet, "/v2/status", nil)
+	req.RemoteAddr = "192.168.1.50:12345"
+	req.Header.Set("X-Ingress-Path", "/api/hassio_ingress/spoofed")
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for spoofed X-Ingress-Path from LAN IP, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Custom trusted proxy configured via SetTrustedIngressProxies -> 200.
+	h.SetTrustedIngressProxies([]string{"172.30.32.2", "10.0.0.5"})
+	req = httptest.NewRequest(http.MethodGet, "/v2/status", nil)
+	req.RemoteAddr = "10.0.0.5:54321"
+	req.Header.Set("X-Ingress-Path", "/api/hassio_ingress/custom")
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for custom trusted proxy, got %d", rec.Code)
+	}
+	h.SetTrustedIngressProxies([]string{"172.30.32.2"})
+
+	// POST /v2/auth/session with wrong key -> 401.
+	req = httptest.NewRequest(http.MethodPost, "/v2/auth/session", nil)
+	req.Header.Set("X-API-Key", "wrong-key")
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on POST /v2/auth/session with wrong key, got %d", rec.Code)
+	}
+
+	// POST /v2/auth/session with valid key -> 200 and HttpOnly SameSite=Strict cookie.
+	req = httptest.NewRequest(http.MethodPost, "/v2/auth/session", nil)
+	req.Header.Set("X-API-Key", "secret-lan-key-123")
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on POST /v2/auth/session, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var sessionCookie *http.Cookie
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == "domru_v2_session" {
+			sessionCookie = c
+			break
+		}
+	}
+	if sessionCookie == nil || sessionCookie.Value == "" || !sessionCookie.HttpOnly || sessionCookie.SameSite != http.SameSiteStrictMode || sessionCookie.Path != "/" {
+		t.Fatalf("unexpected session cookie: %+v", sessionCookie)
+	}
+
+	// Session cookie authenticates HTTP /v2/places without X-API-Key header.
+	req = httptest.NewRequest(http.MethodGet, "/v2/places", nil)
+	req.AddCookie(sessionCookie)
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on HTTP /v2/places with session cookie, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Session cookie also authenticates real WebSocket /v2/ws upgrade!
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/v2/ws"
+	wsConn, _, err := websocket.DefaultDialer.Dial(wsURL, http.Header{
+		"Cookie": []string{sessionCookie.Name + "=" + sessionCookie.Value},
+	})
+	if err != nil {
+		t.Fatalf("expected /v2/ws upgrade with domru_v2_session cookie to succeed, got %v", err)
+	}
+	_ = wsConn.Close()
+
+	// DELETE /v2/auth/session clears cookie.
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/v2/auth/session", nil))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("expected 204 on DELETE /v2/auth/session, got %d", rec.Code)
+	}
+	var clearedCookie *http.Cookie
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == "domru_v2_session" {
+			clearedCookie = c
+			break
+		}
+	}
+	if clearedCookie == nil || clearedCookie.MaxAge >= 0 {
+		t.Fatalf("expected cleared cookie with MaxAge < 0, got %+v", clearedCookie)
 	}
 
 	// WebSocket & SSE routes also enforce API key.
@@ -175,7 +264,52 @@ func TestV2AuthMiddleware(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected legacy /places 200 even with api_key set, got %d", rec.Code)
 	}
-	_ = h
+}
+
+func TestV2WebSocketCheckOriginCSWSH(t *testing.T) {
+	_, h, mux := newV2TestEnv(t, http.NotFoundHandler())
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/v2/ws"
+
+	// Cross-origin Origin rejected with 403.
+	_, respEvil, err := websocket.DefaultDialer.Dial(wsURL, http.Header{
+		"Origin": []string{"https://evil.example"},
+	})
+	if err == nil {
+		t.Fatalf("expected cross-origin /v2/ws dial to fail")
+	}
+	if respEvil == nil || respEvil.StatusCode != http.StatusForbidden {
+		t.Fatalf("cross-origin /v2/ws status = %v, want 403", respEvil)
+	}
+
+	// Matching Origin succeeds.
+	connSame, _, err := websocket.DefaultDialer.Dial(wsURL, http.Header{
+		"Origin": []string{ts.URL},
+	})
+	if err != nil {
+		t.Fatalf("same-origin /v2/ws dial failed: %v", err)
+	}
+	_ = connSame.Close()
+
+	// Empty Origin succeeds.
+	connEmpty, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if err != nil {
+		t.Fatalf("empty-origin /v2/ws dial failed: %v", err)
+	}
+	_ = connEmpty.Close()
+
+	// Trusted HA Ingress proxy allowed even with different Origin header.
+	h.SetTrustedIngressProxies([]string{"127.0.0.1", "::1"})
+	connIngress, _, err := websocket.DefaultDialer.Dial(wsURL, http.Header{
+		"Origin":         []string{"https://ha.local:8123"},
+		"X-Ingress-Path": []string{"/api/hassio_ingress/tok"},
+	})
+	if err != nil {
+		t.Fatalf("trusted HA Ingress /v2/ws dial failed: %v", err)
+	}
+	_ = connIngress.Close()
 }
 
 // --- 2. Settings Masking, Validation, Live-Update & Status ----------------- //
@@ -1086,6 +1220,103 @@ func TestV2Go2RTCStatusAndSync(t *testing.T) {
 	}
 }
 
+func TestV2CameraStreamOnDemandRegistersGo2RTCWithKeepWarmFalse(t *testing.T) {
+	var (
+		g2Mu          sync.Mutex
+		patchedStream = make(map[string]string)
+		preloadCalls  atomic.Int32
+	)
+	go2rtcSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/streams":
+			if r.Method == http.MethodPatch || r.Method == http.MethodPut {
+				g2Mu.Lock()
+				patchedStream[r.URL.Query().Get("name")] = r.URL.Query().Get("src")
+				g2Mu.Unlock()
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{})
+		case "/api/preload":
+			if r.Method == http.MethodPut {
+				preloadCalls.Add(1)
+			}
+			w.WriteHeader(http.StatusOK)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer go2rtcSrv.Close()
+
+	var proptechStreamFetches atomic.Int32
+	upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/rest/v1/forpost/cameras/cam-ondemand/video" {
+			proptechStreamFetches.Add(1)
+			_, _ = w.Write([]byte(`{"data":{"URL":"https://live.example/cam-ondemand.flv?sig=tok"}}`))
+			return
+		}
+		http.NotFound(w, r)
+	})
+
+	store, h, mux := newV2TestEnv(t, upstream)
+	_, _ = store.Add(config.Account{Name: "A", Login: 79111111111, Operator: 2, Token: "tok-a", UUID: "uuid-a", Enabled: true})
+	_, _ = store.UpdateSettings(func(s *config.Settings) {
+		s.Go2RTC = config.Go2RTCSettings{
+			Enabled:  true,
+			BaseURL:  go2rtcSrv.URL,
+			RTSPHost: "192.168.1.99:8554",
+			Username: "g2u",
+			Password: "g2-secret-password",
+			KeepWarm: false,
+		}
+	})
+	h.SetStreamManager(go2rtc.NewStreamManager(go2rtc.ManagerOptions{
+		Settings: store.Settings().Go2RTC,
+		Client: go2rtc.NewClient(go2rtc.ClientConfig{
+			BaseURL:    go2rtcSrv.URL,
+			RTSPHost:   "192.168.1.99:8554",
+			Username:   "g2u",
+			Password:   "g2-secret-password",
+			HTTPClient: go2rtcSrv.Client(),
+		}),
+	}))
+
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v2/cameras/cam-ondemand/stream", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /v2/cameras/cam-ondemand/stream failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var payload struct {
+		URL     string `json:"url"`
+		RTSPURL string `json:"rtsp_url"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("unmarshal stream response: %v", err)
+	}
+	if payload.URL != "https://live.example/cam-ondemand.flv?sig=tok" {
+		t.Fatalf("unexpected url: %q", payload.URL)
+	}
+	if payload.RTSPURL != "rtsp://192.168.1.99:8554/eg_cam-ondemand" {
+		t.Fatalf("unexpected sanitized rtsp_url: %q", payload.RTSPURL)
+	}
+	if strings.Contains(rec.Body.String(), "g2-secret-password") {
+		t.Fatalf("stream response leaked go2rtc password: %s", rec.Body.String())
+	}
+
+	g2Mu.Lock()
+	src, registered := patchedStream["eg_cam-ondemand"]
+	g2Mu.Unlock()
+	if !registered || !strings.Contains(src, "https://live.example/cam-ondemand.flv?sig=tok") {
+		t.Fatalf("expected eg_cam-ondemand to be registered in go2rtc on-demand, got registered=%v src=%q", registered, src)
+	}
+	if preloadCalls.Load() != 0 {
+		t.Fatalf("keep_warm=false must NOT enable preload, got %d preload calls", preloadCalls.Load())
+	}
+	if proptechStreamFetches.Load() != 1 {
+		t.Fatalf("expected single Proptech stream fetch (no duplicate fetch), got %d", proptechStreamFetches.Load())
+	}
+}
+
 // --- 8. Realtime SSE, WS, HA Supervisor & Webhook Fan-Out ------------------ //
 
 func TestV2RealtimeSSEWebSocketHAAndWebhook(t *testing.T) {
@@ -1517,15 +1748,23 @@ func TestV2CallsAnswerDownlinkUplinkAndDoorAutoHangup(t *testing.T) {
 		t.Fatal("mock SIP panel never received 200 OK")
 	}
 
-	// Open Downlink WS & Uplink WS.
+	// Cross-origin Origin on call downlink/uplink WS must be rejected with 403.
 	downlinkURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/v2/ws/call/downlink"
+	if _, respEvil, err := websocket.DefaultDialer.Dial(downlinkURL, http.Header{"Origin": []string{"https://evil.example"}}); err == nil || respEvil == nil || respEvil.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for cross-origin downlink WS, got err=%v resp=%v", err, respEvil)
+	}
+	uplinkURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/v2/ws/call/uplink?rate=48000"
+	if _, respEvil, err := websocket.DefaultDialer.Dial(uplinkURL, http.Header{"Origin": []string{"https://evil.example"}}); err == nil || respEvil == nil || respEvil.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for cross-origin uplink WS, got err=%v resp=%v", err, respEvil)
+	}
+
+	// Open Downlink WS & Uplink WS.
 	dlConn, _, err := websocket.DefaultDialer.Dial(downlinkURL, nil)
 	if err != nil {
 		t.Fatalf("downlink WS dial failed: %v", err)
 	}
 	defer dlConn.Close()
 
-	uplinkURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/v2/ws/call/uplink?rate=48000"
 	ulConn, _, err := websocket.DefaultDialer.Dial(uplinkURL, nil)
 	if err != nil {
 		t.Fatalf("uplink WS dial failed: %v", err)

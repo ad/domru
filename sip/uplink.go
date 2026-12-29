@@ -44,6 +44,30 @@ func NewUplinkSink(payloadType int) *UplinkSink {
 	}
 }
 
+// PayloadType returns the active G.711 payload type (PayloadTypePCMU or PayloadTypePCMA).
+func (s *UplinkSink) PayloadType() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.payloadType
+}
+
+// SetPayloadType switches the G.711 encoding payload type and silence frame,
+// resetting buffered frames if the codec changed.
+func (s *UplinkSink) SetPayloadType(payloadType int) {
+	if payloadType != PayloadTypePCMA {
+		payloadType = PayloadTypePCMU
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.payloadType == payloadType {
+		return
+	}
+	s.payloadType = payloadType
+	s.silence = SilenceFrame(payloadType)
+	s.accum = nil
+	s.frames = nil
+}
+
 // Feed ingests little-endian Int16 mono PCM samples at sampleRate (8000..192000 Hz),
 // resamples to 8000 Hz, encodes to G.711, and enqueues complete 160-byte frames.
 // Invalid sample rates, empty inputs, or odd trailing bytes are handled defensively.

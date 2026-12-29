@@ -750,3 +750,105 @@ func TestConcurrentPublishSubscribeAndShutdown(t *testing.T) {
 	hub.Publish(Event{EventType: EventEnded})
 	hub.Close()
 }
+
+func TestWebSocketCheckOrigin(t *testing.T) {
+	t.Setenv("SUPERVISOR_TOKEN", "")
+	hub := NewEventHub(Options{
+		SSEKeepaliveInterval: -1,
+		WSPingInterval:       -1,
+	})
+	defer hub.Close()
+
+	srv := httptest.NewServer(http.HandlerFunc(hub.SubscribeWS))
+	defer srv.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
+
+	// Cross-origin Origin must be rejected with 403 Forbidden (CSWSH protection).
+	evilHdr := http.Header{"Origin": []string{"https://evil.example"}}
+	_, respEvil, err := websocket.DefaultDialer.Dial(wsURL, evilHdr)
+	if err == nil {
+		t.Fatalf("expected cross-origin WebSocket dial to fail")
+	}
+	if respEvil == nil || respEvil.StatusCode != http.StatusForbidden {
+		t.Fatalf("cross-origin WS status = %v, want 403", respEvil)
+	}
+
+	// Matching Origin succeeds.
+	sameHdr := http.Header{"Origin": []string{srv.URL}}
+	connSame, _, err := websocket.DefaultDialer.Dial(wsURL, sameHdr)
+	if err != nil {
+		t.Fatalf("same-origin WS dial failed: %v", err)
+	}
+	_ = connSame.Close()
+
+	// Empty Origin (non-browser client) succeeds.
+	connEmpty, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if err != nil {
+		t.Fatalf("empty-origin WS dial failed: %v", err)
+	}
+	_ = connEmpty.Close()
+}
+
+func TestCloseSubscribersUnblocksSSEWhileKeepingDeliveryWorkersAlive(t *testing.T) {
+	t.Setenv("SUPERVISOR_TOKEN", "")
+	delivered := make(chan struct{}, 1)
+	hookSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		select {
+		case delivered <- struct{}{}:
+		default:
+		}
+	}))
+	defer hookSrv.Close()
+
+	hub := NewEventHub(Options{
+		Settings: config.NotificationSettings{
+			WebhookURL: hookSrv.URL,
+		},
+		SSEKeepaliveInterval: -1,
+		WSPingInterval:       -1,
+	})
+	defer hub.Close()
+
+	handlerDone := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(handlerDone)
+		hub.SubscribeSSE(w, r)
+	}))
+	defer srv.Close()
+
+	resp, err := http.Get(srv.URL)
+	if err != nil {
+		t.Fatalf("SSE GET failed: %v", err)
+	}
+	defer resp.Body.Close()
+
+	waitUntil(t, 2*time.Second, func() bool { return hub.SubscriberCount() == 1 }, "SSE subscriber registered")
+
+	// CloseSubscribers must promptly unblock the active SSE handler without killing webhook workers.
+	hub.CloseSubscribers()
+
+	select {
+	case <-handlerDone:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("SubscribeSSE handler did not exit promptly after CloseSubscribers()")
+	}
+	if got := hub.SubscriberCount(); got != 0 {
+		t.Fatalf("SubscriberCount after CloseSubscribers = %d, want 0", got)
+	}
+
+	// External delivery workers remain active until Shutdown.
+	hub.Publish(Event{EventType: EventEnded, CallID: "post-close-subs"})
+	select {
+	case <-delivered:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("expected webhook worker to remain running after CloseSubscribers")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := hub.Shutdown(ctx); err != nil {
+		t.Fatalf("hub.Shutdown failed: %v", err)
+	}
+}

@@ -57,6 +57,8 @@ type v2Runtime struct {
 	sipOptsModifier func(*sip.ControllerOptions)
 	fcmListeners    map[string]*managedFCM
 
+	trustedIngressProxies map[string]struct{}
+
 	dndMu    sync.Mutex
 	dndLocks map[string]*sync.Mutex
 
@@ -72,6 +74,9 @@ type v2Runtime struct {
 func newV2Runtime() *v2Runtime {
 	return &v2Runtime{
 		fcmListeners: make(map[string]*managedFCM),
+		trustedIngressProxies: map[string]struct{}{
+			defaultTrustedIngressProxyIP: {},
+		},
 		dndLocks:     make(map[string]*sync.Mutex),
 		acOwners:     make(map[string]string),
 		acPlaces:     make(map[string]string),
@@ -175,10 +180,24 @@ func (h *Handler) EventHub() *notify.EventHub {
 	defer rt.mu.Unlock()
 	if rt.eventHub == nil {
 		rt.eventHub = notify.NewEventHub(notify.Options{
-			Settings: h.Store.Settings().Notifications,
+			Settings:    h.Store.Settings().Notifications,
+			CheckOrigin: h.checkWSOrigin,
 		})
 	}
 	return rt.eventHub
+}
+
+// CloseSubscribers closes all active SSE and WebSocket subscriber streams on
+// EventHub (if initialized) so http.Server.Shutdown drains promptly while
+// leaving external notification delivery workers running until Shutdown.
+func (h *Handler) CloseSubscribers() {
+	rt := h.v2
+	rt.mu.Lock()
+	hub := rt.eventHub
+	rt.mu.Unlock()
+	if hub != nil {
+		hub.CloseSubscribers()
+	}
 }
 
 // SetEventHub injects a custom *notify.EventHub (primarily for tests).
@@ -353,15 +372,21 @@ func (h *Handler) Start(ctx context.Context) error {
 	h.ReconcileAccounts(ctx)
 
 	if h.isGo2RTCEnabled() {
-		rt.bgWG.Add(1)
-		go func() {
-			defer rt.bgWG.Done()
-			syncCtx, cancel := context.WithTimeout(runCtx, 30*time.Second)
-			defer cancel()
-			if _, err := h.syncGo2RTCCameras(syncCtx); err != nil && !errors.Is(err, context.Canceled) {
-				log.Printf("initial go2rtc camera sync warning: %v", err)
-			}
-		}()
+		rt.mu.Lock()
+		if rt.started && !rt.closed {
+			rt.bgWG.Add(1)
+			rt.mu.Unlock()
+			go func() {
+				defer rt.bgWG.Done()
+				syncCtx, cancel := context.WithTimeout(runCtx, 30*time.Second)
+				defer cancel()
+				if _, err := h.syncGo2RTCCameras(syncCtx); err != nil && !errors.Is(err, context.Canceled) {
+					log.Printf("initial go2rtc camera sync warning: %v", err)
+				}
+			}()
+		} else {
+			rt.mu.Unlock()
+		}
 	}
 
 	return nil
@@ -554,14 +579,29 @@ func (h *Handler) ReconcileAccounts(ctx context.Context) {
 		cancel()
 	}
 
-	for _, item := range toStart {
-		rt.bgWG.Add(1)
-		go func(l *fcm.Listener) {
-			defer rt.bgWG.Done()
-			startCtx, cancel := context.WithTimeout(runCtx, 20*time.Second)
-			defer cancel()
-			_ = l.Start(startCtx)
-		}(item.managed.listener)
+	if len(toStart) > 0 {
+		var readyToLaunch []*fcm.Listener
+		rt.mu.Lock()
+		if rt.started && !rt.closed {
+			for _, item := range toStart {
+				if rt.fcmListeners[item.accountID] == item.managed {
+					readyToLaunch = append(readyToLaunch, item.managed.listener)
+				}
+			}
+			if len(readyToLaunch) > 0 {
+				rt.bgWG.Add(len(readyToLaunch))
+			}
+		}
+		rt.mu.Unlock()
+
+		for _, l := range readyToLaunch {
+			go func(listener *fcm.Listener) {
+				defer rt.bgWG.Done()
+				startCtx, cancel := context.WithTimeout(runCtx, 20*time.Second)
+				defer cancel()
+				_ = listener.Start(startCtx)
+			}(l)
+		}
 	}
 }
 
@@ -709,9 +749,41 @@ func (h *Handler) proptechCreds(acc config.Account) proptech.Credentials {
 	}
 }
 
+// refreshProptechAccountOnConflict refreshes an account's tokens using the
+// 9.13.0 proptech.Client (brand UA, device profile, traceparent, gzip, WAF
+// detection, redacted errors), serialized per account.
+func (h *Handler) refreshProptechAccountOnConflict(ctx context.Context, staleAcc config.Account) (config.Account, error) {
+	mu := h.accountRefreshLock(staleAcc.ID)
+	mu.Lock()
+	defer mu.Unlock()
+
+	latest, ok := h.Store.Get(staleAcc.ID)
+	if !ok {
+		return config.Account{}, config.ErrAccountNotFound
+	}
+	if latest.Token != "" && latest.Token != staleAcc.Token {
+		return latest, nil
+	}
+	if latest.RefreshToken == "" || latest.RefreshToken == latest.Token {
+		return config.Account{}, proptech.ErrTokenExpired
+	}
+
+	tokens, err := h.ProptechClient().RefreshSession(ctx, h.proptechCreds(latest))
+	if err != nil {
+		return config.Account{}, err
+	}
+	if err := h.Store.UpdateTokens(latest.ID, tokens.AccessToken, tokens.RefreshToken); err != nil {
+		return config.Account{}, fmt.Errorf("persist refreshed tokens: %w", err)
+	}
+
+	latest.Token = tokens.AccessToken
+	latest.RefreshToken = tokens.RefreshToken
+	return latest, nil
+}
+
 // withProptechRefresh runs fn with acc's 9.13.0 credentials; if the operator
 // responds with HTTP 409 Conflict and the account has a distinct refresh token,
-// it refreshes once (serialized per account) and retries.
+// it refreshes once (serialized per account) via 9.13.0 proptech.Client and retries.
 func withProptechRefresh[T any](
 	ctx context.Context,
 	h *Handler,
@@ -726,7 +798,7 @@ func withProptechRefresh[T any](
 		acc.ID != "" &&
 		acc.RefreshToken != "" &&
 		acc.RefreshToken != acc.Token {
-		refreshed, refreshErr := h.refreshAccountOnConflict(ctx, acc)
+		refreshed, refreshErr := h.refreshProptechAccountOnConflict(ctx, acc)
 		if refreshErr == nil {
 			return fn(h.proptechCreds(refreshed))
 		}

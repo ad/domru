@@ -64,6 +64,8 @@ type CallStateSnapshot struct {
 	Apartment       string    `json:"apartment,omitempty"`
 	AllowOpen       bool      `json:"allow_open,omitempty"`
 	Go2RTCStream    string    `json:"go2rtc_stream,omitempty"`
+	PayloadType     int       `json:"payload_type"`
+	Codec           string    `json:"codec,omitempty"`
 	UpdatedAt       time.Time `json:"updated_at"`
 }
 
@@ -244,12 +246,21 @@ func (c *CallController) OnStateChange(fn func(CallStateSnapshot)) func() {
 
 // AddDownlinkSink subscribes a consumer to G.711 downlink audio frames for the
 // active call. onEnd (if non-nil) is invoked once when the call terminates.
-// Returns an idempotent unsubscribe function.
+// If the controller is closed or not in PhaseActive/PhaseConnecting, onEnd is
+// invoked immediately (outside lock) and a no-op unsubscribe is returned,
+// eliminating the TOCTOU window between state inspection and subscription.
 func (c *CallController) AddDownlinkSink(feed func([]byte), onEnd func()) func() {
 	if feed == nil && onEnd == nil {
 		return func() {}
 	}
 	c.mu.Lock()
+	if c.closed || (c.snapshot.Phase != PhaseActive && c.snapshot.Phase != PhaseConnecting) {
+		c.mu.Unlock()
+		if onEnd != nil {
+			onEnd()
+		}
+		return func() {}
+	}
 	c.nextID++
 	id := c.nextID
 	c.downlinkSinks = append(c.downlinkSinks, &downlinkSink{
@@ -556,18 +567,15 @@ func (c *CallController) Answer(ctx context.Context, callID string) error {
 
 	c.cancelHoldTimerLocked()
 	c.downlinkPackets = 0
-	c.uplinkSink = NewUplinkSink(PayloadTypePCMU)
-	snap, listeners := c.setPhaseLocked(PhaseConnecting, call, "")
+	initialPT := PayloadTypePCMU
+	if heldManager != nil {
+		initialPT = heldManager.PayloadType()
+	}
+	c.uplinkSink = NewUplinkSink(initialPT)
+	snap, listeners := c.setPhaseLockedWithCodec(PhaseConnecting, call, "", initialPT)
 	c.mu.Unlock()
 
 	notifyStateListeners(snap, listeners)
-
-	// Start optional AudioBridge when go2rtc is configured (degrade on failure).
-	bridge := c.startAudioBridge(ctx)
-	var unsubBridge func()
-	if bridge != nil {
-		unsubBridge = c.AddDownlinkSink(bridge.FeedDownlink, nil)
-	}
 
 	var (
 		mgr     *SipManager
@@ -593,12 +601,6 @@ func (c *CallController) Answer(ctx context.Context, callID string) error {
 	}
 
 	if callErr != nil {
-		if unsubBridge != nil {
-			unsubBridge()
-		}
-		if bridge != nil {
-			_ = bridge.Stop()
-		}
 		c.mu.Lock()
 		if heldManager != nil && c.manager == heldManager {
 			c.manager = nil
@@ -606,7 +608,7 @@ func (c *CallController) Answer(ctx context.Context, callID string) error {
 		onEnds := c.clearAudioSinksLocked()
 		var errSnap CallStateSnapshot
 		var errListeners []*stateListener
-		if c.snapshot.Phase == PhaseConnecting {
+		if !c.closed && c.snapshot.Phase == PhaseConnecting {
 			errSnap, errListeners = c.setPhaseLocked(PhaseError, call, "")
 		}
 		c.mu.Unlock()
@@ -622,6 +624,31 @@ func (c *CallController) Answer(ctx context.Context, callID string) error {
 		return callErr
 	}
 
+	negotiatedPT := mgr.PayloadType()
+
+	// Check Shutdown race and align UplinkSink to negotiated G.711 codec before
+	// launching AudioBridge or go2rtc registration.
+	c.mu.Lock()
+	if c.closed {
+		onEnds := c.clearAudioSinksLocked()
+		c.mu.Unlock()
+		mgr.Detach()
+		mgr.SilentHangup()
+		invokeOnEnds(onEnds)
+		return ErrNoActiveCall
+	}
+	if c.uplinkSink != nil {
+		c.uplinkSink.SetPayloadType(negotiatedPT)
+	}
+	c.mu.Unlock()
+
+	// Start optional AudioBridge with the negotiated G.711 payload type when go2rtc is configured.
+	bridge := c.startAudioBridge(ctx, negotiatedPT)
+	var unsubBridge func()
+	if bridge != nil {
+		unsubBridge = c.AddDownlinkSink(bridge.FeedDownlink, nil)
+	}
+
 	// Best-effort register go2rtc `eg_intercom_call` stream when configured.
 	go2rtcStream := ""
 	if c.opts.Go2RTC != nil && bridge != nil {
@@ -631,10 +658,26 @@ func (c *CallController) Answer(ctx context.Context, callID string) error {
 	}
 
 	c.mu.Lock()
+	if c.closed {
+		onEnds := c.clearAudioSinksLocked()
+		c.mu.Unlock()
+		if unsubBridge != nil {
+			unsubBridge()
+		}
+		mgr.Detach()
+		mgr.SilentHangup()
+		if bridge != nil {
+			cleanupCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			c.teardownAudioBridge(cleanupCtx, bridge)
+			cancel()
+		}
+		invokeOnEnds(onEnds)
+		return ErrNoActiveCall
+	}
 	c.manager = mgr
 	c.bridge = bridge
 	c.active = call
-	activeSnap, activeListeners := c.setPhaseLocked(PhaseActive, call, go2rtcStream)
+	activeSnap, activeListeners := c.setPhaseLockedWithCodec(PhaseActive, call, go2rtcStream, negotiatedPT)
 	c.scheduleCallTimeoutLocked()
 	c.mu.Unlock()
 
@@ -830,12 +873,12 @@ func (c *CallController) pushAppID(accountID string) string {
 	return proptech.BrandSmartDomru.SIPPushAppID
 }
 
-func (c *CallController) startAudioBridge(ctx context.Context) *AudioBridge {
+func (c *CallController) startAudioBridge(ctx context.Context, payloadType int) *AudioBridge {
 	if c.opts.Go2RTC == nil {
 		return nil
 	}
 	hostIP := c.opts.DetectLANIP()
-	bridge := c.opts.BridgeFactory(hostIP, PayloadTypePCMU)
+	bridge := c.opts.BridgeFactory(hostIP, payloadType)
 	if err := bridge.Start(ctx); err != nil {
 		_ = bridge.Stop()
 		return nil
@@ -952,6 +995,10 @@ func (c *CallController) onRemoteCancelled() {
 }
 
 func (c *CallController) setPhaseLocked(phase string, call *ActiveCall, go2rtcStream string) (CallStateSnapshot, []*stateListener) {
+	return c.setPhaseLockedWithCodec(phase, call, go2rtcStream, -1)
+}
+
+func (c *CallController) setPhaseLockedWithCodec(phase string, call *ActiveCall, go2rtcStream string, payloadType int) (CallStateSnapshot, []*stateListener) {
 	now := c.opts.Now().UTC()
 	snap := CallStateSnapshot{
 		Phase:     phase,
@@ -979,6 +1026,16 @@ func (c *CallController) setPhaseLocked(phase string, call *ActiveCall, go2rtcSt
 			snap.AllowOpen = c.snapshot.AllowOpen
 		}
 		snap.Go2RTCStream = go2rtcStream
+		if payloadType >= 0 {
+			if payloadType != PayloadTypePCMA {
+				payloadType = PayloadTypePCMU
+			}
+			snap.PayloadType = payloadType
+			snap.Codec = CodecName(payloadType)
+		} else if phase == PhaseEnded || phase == PhaseError {
+			snap.PayloadType = c.snapshot.PayloadType
+			snap.Codec = c.snapshot.Codec
+		}
 	}
 
 	// Deduplicate identical consecutive snapshots (identity-aware for caller switching).
@@ -987,7 +1044,9 @@ func (c *CallController) setPhaseLocked(phase string, call *ActiveCall, go2rtcSt
 		c.snapshot.AccountID == snap.AccountID &&
 		c.snapshot.PlaceID == snap.PlaceID &&
 		c.snapshot.AccessControlID == snap.AccessControlID &&
-		c.snapshot.Go2RTCStream == snap.Go2RTCStream {
+		c.snapshot.Go2RTCStream == snap.Go2RTCStream &&
+		c.snapshot.PayloadType == snap.PayloadType &&
+		c.snapshot.Codec == snap.Codec {
 		return CallStateSnapshot{}, nil
 	}
 

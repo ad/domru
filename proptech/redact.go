@@ -91,7 +91,7 @@ func RedactHeaders(h http.Header) http.Header {
 	}
 	out := make(http.Header, len(h))
 	for k, vals := range h {
-		if IsSensitiveKey(k) {
+		if IsSensitiveKey(k) || strings.EqualFold(k, "Bearer") {
 			out[k] = []string{Redacted}
 			continue
 		}

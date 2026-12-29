@@ -613,6 +613,14 @@ func (m *StreamManager) Reconcile(ctx context.Context) error {
 // enabling preload when keep_warm is enabled and the camera is eligible.
 // Returns the stable RTSP URL for the camera stream.
 func (m *StreamManager) EnsureStream(ctx context.Context, target CameraTarget) (string, error) {
+	return m.EnsureStreamWithURL(ctx, target, "")
+}
+
+// EnsureStreamWithURL registers `eg_<camera_id>` in go2rtc using preFetchedURL
+// when non-empty (avoiding a duplicate operator stream fetch) or fetching via
+// the configured Fetcher when empty. Safe when keep_warm is false (registers
+// on-demand without enabling preload).
+func (m *StreamManager) EnsureStreamWithURL(ctx context.Context, target CameraTarget, preFetchedURL string) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -641,7 +649,7 @@ func (m *StreamManager) EnsureStream(ctx context.Context, target CameraTarget) (
 	st.eligible = m.isTargetEligibleLocked(target)
 	m.mu.Unlock()
 
-	return m.refreshCamera(ctx, target.CameraID, reasonOpen)
+	return m.refreshCameraWithSource(ctx, target.CameraID, reasonOpen, preFetchedURL)
 }
 
 // PutCallStream registers the combined intercom call stream (`eg_intercom_call`)
@@ -848,6 +856,10 @@ func (m *StreamManager) Status(ctx context.Context) ManagerStatus {
 }
 
 func (m *StreamManager) refreshCamera(ctx context.Context, cameraID string, reason refreshReason) (string, error) {
+	return m.refreshCameraWithSource(ctx, cameraID, reason, "")
+}
+
+func (m *StreamManager) refreshCameraWithSource(ctx context.Context, cameraID string, reason refreshReason, preFetchedURL string) (string, error) {
 	m.mu.Lock()
 	if m.stopping {
 		m.mu.Unlock()
@@ -903,7 +915,7 @@ func (m *StreamManager) refreshCamera(ctx context.Context, cameraID string, reas
 		opCtx, cancel := context.WithTimeout(baseCtx, defaultRefreshOpTimeout)
 		defer cancel()
 
-		rtspURL, err := m.runRefreshOwner(opCtx, cameraID, target, client, reason)
+		rtspURL, err := m.runRefreshOwner(opCtx, cameraID, target, client, reason, preFetchedURL)
 
 		m.mu.Lock()
 		flight.rtspURL = rtspURL
@@ -929,24 +941,28 @@ func (m *StreamManager) runRefreshOwner(
 	target CameraTarget,
 	client *Client,
 	reason refreshReason,
+	preFetchedURL string,
 ) (string, error) {
-	if m.fetcher == nil {
-		m.recordFailure(cameraID, "no_fetcher")
-		return "", ErrNoFetcher
-	}
-
 	streamName := StreamName(cameraID)
 
 	// 1. Fetch fresh operator stream URL (kept local to this stack frame only).
-	sourceURL, err := m.fetcher(ctx, target)
-	if err != nil {
-		if errors.Is(err, context.Canceled) {
-			return "", context.Canceled
+	sourceURL := strings.TrimSpace(preFetchedURL)
+	if sourceURL == "" {
+		if m.fetcher == nil {
+			m.recordFailure(cameraID, "no_fetcher")
+			return "", ErrNoFetcher
 		}
-		m.recordFailure(cameraID, "operator_error")
-		return "", &RequestError{Operation: "fetch", Category: "operator_error"}
+		var err error
+		sourceURL, err = m.fetcher(ctx, target)
+		if err != nil {
+			if errors.Is(err, context.Canceled) {
+				return "", context.Canceled
+			}
+			m.recordFailure(cameraID, "operator_error")
+			return "", &RequestError{Operation: "fetch", Category: "operator_error"}
+		}
+		sourceURL = strings.TrimSpace(sourceURL)
 	}
-	sourceURL = strings.TrimSpace(sourceURL)
 	if sourceURL == "" {
 		m.recordFailure(cameraID, "empty_source")
 		return "", ErrEmptySource

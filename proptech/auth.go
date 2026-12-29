@@ -23,10 +23,14 @@ const (
 	passwordHashSecret = "789sdgHJs678wertv34712376"
 
 	subscriberPlacesPath = "/rest/v3/subscriber-places"
+	refreshSessionPath   = "/auth/v2/session/refresh"
 
 	operatorTextLimit = 200
 	errorCodeLogLimit = 32
 )
+
+// ErrTokenExpired indicates the refresh token is rejected (HTTP 409) or unusable.
+var ErrTokenExpired = errors.New("token can't be refreshed")
 
 // Auth error keys matching the reference 9.13.0 client.
 const (
@@ -451,6 +455,48 @@ func (c *Client) VerifySMSCode(ctx context.Context, login string, contract Contr
 	var tokens AuthTokens
 	if err := json.Unmarshal(resp.Body, &tokens); err != nil {
 		return nil, &AuthError{Key: AuthErrUnknownStatus, Status: resp.StatusCode, Err: err}
+	}
+	return &tokens, nil
+}
+
+// RefreshSession refreshes access and refresh tokens via GET /auth/v2/session/refresh
+// using the full 9.13.0 client headers (account brand UA, device profile, traceparent,
+// operator, gzip, ServicePipe WAF detection, and redacted errors).
+// Returns ErrTokenExpired without making a network request when RefreshToken is empty
+// or identical to AccessToken (e.g. password/SMS tokens that do not support refresh),
+// or when the operator responds with HTTP 409 Conflict.
+func (c *Client) RefreshSession(ctx context.Context, creds Credentials) (*AuthTokens, error) {
+	refreshTok := strings.TrimSpace(creds.RefreshToken)
+	if refreshTok == "" || refreshTok == creds.AccessToken {
+		return nil, ErrTokenExpired
+	}
+
+	extraHeaders := make(http.Header)
+	extraHeaders.Set("Bearer", refreshTok)
+
+	resp, err := c.Get(ctx, refreshSessionPath, RequestOptions{
+		Credentials: &creds,
+		Headers:     extraHeaders,
+	})
+	if err != nil {
+		if IsServicePipeBlock(err) {
+			return nil, err
+		}
+		if ErrorStatus(err) == http.StatusConflict {
+			return nil, ErrTokenExpired
+		}
+		return nil, err
+	}
+
+	var tokens AuthTokens
+	if err := json.Unmarshal(resp.Body, &tokens); err != nil {
+		return nil, errors.New("refresh session: invalid response payload")
+	}
+	if tokens.AccessToken == "" {
+		return nil, errors.New("refresh session: empty access token")
+	}
+	if tokens.RefreshToken == "" {
+		tokens.RefreshToken = refreshTok
 	}
 	return &tokens, nil
 }

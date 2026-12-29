@@ -652,6 +652,41 @@ camera:
             } catch (_) {}
         }
 
+        async function syncApiKeySession(key) {
+            const headers = {};
+            if (key) headers['X-API-Key'] = key;
+            try {
+                const res = await fetch(apiUrl('/v2/auth/session'), {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: headers
+                });
+                return res.ok;
+            } catch (_) {
+                return false;
+            }
+        }
+
+        async function clearApiKeySession() {
+            try {
+                await fetch(apiUrl('/v2/auth/session'), {
+                    method: 'DELETE',
+                    credentials: 'same-origin'
+                });
+            } catch (_) {}
+        }
+
+        function reloadV2Snapshots() {
+            const ts = String(Date.now());
+            document.querySelectorAll('img[src*="/v2/"]').forEach(function(img) {
+                try {
+                    const u = new URL(img.getAttribute('src'), window.location.href);
+                    u.searchParams.set('_t', ts);
+                    img.src = u.pathname + u.search;
+                } catch (_) {}
+            });
+        }
+
         const apiKeyInput = document.getElementById('client-apikey-input');
         const apiKeySave = document.getElementById('client-apikey-save');
         const apiKeyStatus = document.getElementById('client-apikey-status');
@@ -659,16 +694,34 @@ camera:
             if (getClientApiKey()) {
                 apiKeyStatus.textContent = 'Ключ сохранён в сессии браузера';
             }
-            apiKeySave.addEventListener('click', function() {
-                setClientApiKey(apiKeyInput.value.trim());
-                apiKeyInput.value = '';
-                apiKeyStatus.textContent = getClientApiKey() ? 'Ключ применён' : 'Ключ очищен';
-                loadInitialCallState();
+            apiKeySave.addEventListener('click', async function() {
+                const val = apiKeyInput.value.trim();
+                if (val) {
+                    apiKeyStatus.textContent = 'Проверка ключа…';
+                    const ok = await syncApiKeySession(val);
+                    if (!ok) {
+                        apiKeyStatus.textContent = 'Неверный API-ключ';
+                        return;
+                    }
+                    setClientApiKey(val);
+                    apiKeyInput.value = '';
+                    apiKeyStatus.textContent = 'Ключ применён';
+                    reloadV2Snapshots();
+                    reconnectEventWS();
+                    loadInitialCallState();
+                } else {
+                    setClientApiKey('');
+                    apiKeyInput.value = '';
+                    await clearApiKeySession();
+                    apiKeyStatus.textContent = 'Ключ очищен';
+                    reconnectEventWS();
+                    loadInitialCallState();
+                }
             });
         }
 
         async function v2Fetch(path, opts) {
-            const options = Object.assign({}, opts || {});
+            const options = Object.assign({ credentials: 'same-origin' }, opts || {});
             const headers = new Headers(options.headers || {});
             const key = getClientApiKey();
             if (key && !headers.has('X-API-Key')) {
@@ -699,7 +752,23 @@ camera:
             try { return new Date(ms).toLocaleString('ru-RU'); } catch (_) { return String(ts); }
         }
 
-        // --- ITU-T G.711 u-law Web Audio Downlink Player (/v2/ws/call/downlink) ---
+        function formatTTLSeconds(sec) {
+            const s = Number(sec);
+            if (!Number.isFinite(s) || s <= 0) return String(sec);
+            if (s < 60) return s + ' сек';
+            if (s < 3600) {
+                return (s % 60 === 0) ? (Math.floor(s / 60) + ' мин') : (s + ' сек');
+            }
+            if (s < 86400) {
+                if (s % 3600 === 0) return (s / 3600) + ' ч';
+                return Math.round(s / 60) + ' мин';
+            }
+            if (s % 86400 === 0) return (s / 86400) + ' дн';
+            if (s % 3600 === 0) return (s / 3600) + ' ч';
+            return Math.round(s / 60) + ' мин';
+        }
+
+        // --- ITU-T G.711 u-law & A-law Web Audio Downlink Player (/v2/ws/call/downlink) ---
         const ULAW_TABLE = (function() {
             const tbl = new Float32Array(256);
             for (let i = 0; i < 256; i++) {
@@ -712,11 +781,29 @@ camera:
             return tbl;
         })();
 
-        function decodeULawBase64(b64) {
+        const ALAW_TABLE = (function() {
+            const tbl = new Float32Array(256);
+            for (let i = 0; i < 256; i++) {
+                const a = i ^ 0x55;
+                let t = (a & 0x0f) << 4;
+                const seg = (a & 0x70) >> 4;
+                if (seg === 0) {
+                    t += 8;
+                } else if (seg === 1) {
+                    t += 0x108;
+                } else {
+                    t = (t + 0x108) << (seg - 1);
+                }
+                tbl[i] = ((a & 0x80) ? t : -t) / 32768;
+            }
+            return tbl;
+        })();
+
+        function decodeG711Base64(b64, table) {
             const bin = atob(b64);
             const out = new Float32Array(bin.length);
             for (let i = 0; i < bin.length; i++) {
-                out[i] = ULAW_TABLE[bin.charCodeAt(i) & 0xff];
+                out[i] = table[bin.charCodeAt(i) & 0xff];
             }
             return out;
         }
@@ -782,8 +869,12 @@ camera:
                             this.stop();
                             return;
                         }
-                        if (msg.codec === 'PCMU' && typeof msg.data === 'string') {
-                            this._play(decodeULawBase64(msg.data), msg.sample_rate || 8000);
+                        if (typeof msg.data === 'string') {
+                            if (msg.codec === 'PCMU') {
+                                this._play(decodeG711Base64(msg.data, ULAW_TABLE), msg.sample_rate || 8000);
+                            } else if (msg.codec === 'PCMA') {
+                                this._play(decodeG711Base64(msg.data, ALAW_TABLE), msg.sample_rate || 8000);
+                            }
                         }
                     };
                     ws.onclose = () => {
@@ -1189,13 +1280,20 @@ camera:
         // --- Realtime Event WebSocket (/v2/ws) ---
         const wsPill = document.getElementById('ws-status-pill');
         let wsBackoff = 1500;
+        let eventWS = null;
+        let eventWSRetryTimer = null;
         function connectEventWS() {
+            if (eventWSRetryTimer) {
+                clearTimeout(eventWSRetryTimer);
+                eventWSRetryTimer = null;
+            }
             let ws;
             try {
                 ws = new WebSocket(wsUrl('/v2/ws'));
             } catch (_) {
                 return;
             }
+            eventWS = ws;
             ws.onopen = function() {
                 wsBackoff = 1500;
                 wsPill.textContent = 'WS: онлайн';
@@ -1210,9 +1308,11 @@ camera:
                 } catch (_) {}
             };
             ws.onclose = function() {
+                if (eventWS !== ws) return;
+                eventWS = null;
                 wsPill.textContent = 'WS: переподкл.';
                 wsPill.className = 'badge badge-warn';
-                setTimeout(connectEventWS, wsBackoff);
+                eventWSRetryTimer = setTimeout(connectEventWS, wsBackoff);
                 wsBackoff = Math.min(wsBackoff * 2, 15000);
             };
             ws.onerror = function() {
@@ -1220,8 +1320,29 @@ camera:
             };
         }
 
-        loadInitialCallState();
-        connectEventWS();
+        function reconnectEventWS() {
+            if (eventWSRetryTimer) {
+                clearTimeout(eventWSRetryTimer);
+                eventWSRetryTimer = null;
+            }
+            if (eventWS) {
+                const old = eventWS;
+                eventWS = null;
+                try { old.close(); } catch (_) {}
+            }
+            wsBackoff = 1500;
+            connectEventWS();
+        }
+
+        (async function bootstrapV2() {
+            const key = getClientApiKey();
+            if (key) {
+                const ok = await syncApiKeySession(key);
+                if (ok) reloadV2Snapshots();
+            }
+            loadInitialCallState();
+            connectEventWS();
+        })();
 
         // --- Door Open, Temporal Code, DND, Guest Access, Cameras, Events ---
         document.addEventListener('click', async function(ev) {
@@ -1477,6 +1598,8 @@ camera:
                         }
                     } else {
                         resBox.textContent = 'Запуск HLS-сессии…';
+                        const key = getClientApiKey();
+                        if (key) await syncApiKeySession(key);
                         const res = await v2Fetch('/v2/cameras/' + encodeURIComponent(camId) + '/archive/hls?placeID=' + encodeURIComponent(placeId) + '&accountID=' + encodeURIComponent(accId), {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
@@ -1600,7 +1723,7 @@ camera:
                 const list = await readJsonSafe(listRes);
                 if (metaRes.ok) {
                     const ttls = Array.isArray(meta.ttls) ? meta.ttls : [];
-                    ttlSel.innerHTML = ttls.map(t => '<option value="' + escHtml(t) + '">' + escHtml(t) + ' мин</option>').join('');
+                    ttlSel.innerHTML = ttls.map(t => '<option value="' + escHtml(t) + '">' + escHtml(formatTTLSeconds(t)) + '</option>').join('');
                     const controls = Array.isArray(meta.access_controls) ? meta.access_controls : [];
                     ctrlBox.innerHTML = controls.map(c => '<label class="check-row"><input type="checkbox" class="js-pass-ac" value="' + escHtml(c.id) + '" checked> ' + escHtml(c.name || ('Дверь #' + c.id)) + '</label>').join('');
                 }
@@ -1720,8 +1843,14 @@ camera:
                     });
                     const data = await readJsonSafe(res);
                     if (res.ok) {
-                        if (newKey) setClientApiKey(newKey);
-                        if (clearKey) setClientApiKey('');
+                        if (newKey) {
+                            setClientApiKey(newKey);
+                            await syncApiKeySession(newKey);
+                        }
+                        if (clearKey) {
+                            setClientApiKey('');
+                            await clearApiKeySession();
+                        }
                         document.getElementById('set-go2rtc-pass').value = '';
                         document.getElementById('set-webhook-secret').value = '';
                         document.getElementById('set-api-key').value = '';
@@ -1748,7 +1877,7 @@ camera:
                 const res = await v2Fetch('/v2/go2rtc/status');
                 const data = await readJsonSafe(res);
                 go2rtcOut.innerHTML = res.ok
-                    ? ('go2rtc: ' + (data.enabled ? 'включён' : 'выключен') + ', потоков: ' + (Array.isArray(data.streams) ? data.streams.length : 0))
+                    ? ('go2rtc: ' + (data.enabled ? (data.connected ? 'включён' : 'включён (нет связи)') : 'выключен') + ', камер: ' + (Array.isArray(data.cameras) ? data.cameras.length : 0))
                     : ('Ошибка: ' + escHtml(data.error || res.status));
             });
         }
@@ -1758,7 +1887,7 @@ camera:
                 const res = await v2Fetch('/v2/go2rtc/sync', { method: 'POST' });
                 const data = await readJsonSafe(res);
                 go2rtcOut.innerHTML = res.ok
-                    ? ('Синхронизация завершена, потоков: ' + (Array.isArray(data.streams) ? data.streams.length : 0))
+                    ? ('Синхронизация завершена, камер: ' + (Array.isArray(data.cameras) ? data.cameras.length : 0))
                     : ('Ошибка синхронизации: ' + escHtml(data.error || res.status));
             });
         }

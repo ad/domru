@@ -139,6 +139,7 @@ type RequestOptions struct {
 	Binary      bool
 	NoRedirect  bool
 	Credentials *Credentials
+	Headers     http.Header
 }
 
 // Option configures a Client created by NewClient.
@@ -475,6 +476,14 @@ func (c *Client) Do(ctx context.Context, method, endpoint string, body []byte, o
 	for attempt := 0; ; attempt++ {
 		canRetry := attempt < maxRetries
 		headers := c.buildHeaders(method, endpoint, body != nil, creds, placeID)
+		for k, vals := range opts.Headers {
+			if len(vals) == 0 {
+				continue
+			}
+			cp := make([]string, len(vals))
+			copy(cp, vals)
+			headers[http.CanonicalHeaderKey(k)] = cp
+		}
 		c.logRequest(fullURL, method, headers, len(body))
 
 		resp, retryReason, err := c.executeAttempt(ctx, hc, method, endpoint, fullURL, headers, body, timeout, opts.Binary, canRetry)

@@ -2,25 +2,101 @@ package handlers
 
 import (
 	"bytes"
+	"crypto/hmac"
+	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"log"
+	"net"
 	"net/http"
 	"strings"
+
+	"github.com/ad/domru/notify"
 )
+
+const (
+	// defaultTrustedIngressProxyIP is the Home Assistant Supervisor Ingress proxy IP.
+	defaultTrustedIngressProxyIP = "172.30.32.2"
+	v2SessionCookieName          = "domru_v2_session"
+	v2SessionCookieMsg           = "domru-v2-session"
+)
+
+// SetTrustedIngressProxies overrides the set of remote IP addresses allowed to
+// bypass /v2 API-key auth and WebSocket Origin checks when X-Ingress-Path is set.
+func (h *Handler) SetTrustedIngressProxies(ips []string) {
+	next := make(map[string]struct{}, len(ips))
+	for _, raw := range ips {
+		ip := parseRemoteIP(raw)
+		if ip != "" {
+			next[ip] = struct{}{}
+		}
+	}
+	rt := h.v2
+	rt.mu.Lock()
+	rt.trustedIngressProxies = next
+	rt.mu.Unlock()
+}
+
+func parseRemoteIP(addr string) string {
+	trimmed := strings.TrimSpace(addr)
+	if trimmed == "" {
+		return ""
+	}
+	host := trimmed
+	if h, _, err := net.SplitHostPort(trimmed); err == nil {
+		host = h
+	}
+	host = strings.TrimPrefix(strings.TrimSuffix(host, "]"), "[")
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return ""
+	}
+	return ip.String()
+}
+
+func (h *Handler) isTrustedIngressRequest(r *http.Request) bool {
+	if r == nil || strings.TrimSpace(r.Header.Get("X-Ingress-Path")) == "" {
+		return false
+	}
+	remoteIP := parseRemoteIP(r.RemoteAddr)
+	if remoteIP == "" {
+		return false
+	}
+	rt := h.v2
+	rt.mu.Lock()
+	_, ok := rt.trustedIngressProxies[remoteIP]
+	rt.mu.Unlock()
+	return ok
+}
+
+func (h *Handler) checkWSOrigin(r *http.Request) bool {
+	if h.isTrustedIngressRequest(r) {
+		return true
+	}
+	return notify.CheckSameOrigin(r)
+}
+
+func v2SessionCookieValue(apiKey string) string {
+	mac := hmac.New(sha256.New, []byte(apiKey))
+	_, _ = mac.Write([]byte(v2SessionCookieMsg))
+	return hex.EncodeToString(mac.Sum(nil))
+}
 
 // wrapV2 wraps a /v2/... HTTP or WebSocket handler with optional API-key auth.
 //
 // Rules (R1.2):
 //   - When settings.api_key is empty, unauthenticated LAN access is allowed.
-//   - Requests authenticated via Home Assistant Ingress (X-Ingress-Path present)
-//     bypass the API key check so the built-in Web UI works seamlessly.
-//   - Otherwise, requires Authorization: Bearer <key> or X-API-Key: <key>
-//     checked via constant-time comparison, returning 401 Unauthorized on failure.
+//   - Requests proxied from a trusted Home Assistant Ingress IP (default
+//     172.30.32.2) with X-Ingress-Path present bypass the API key check so the
+//     built-in Web UI works seamlessly.
+//   - Otherwise, requires Authorization: Bearer <key>, X-API-Key: <key>, or a
+//     valid HttpOnly domru_v2_session cookie checked via constant-time comparison,
+//     returning 401 Unauthorized on failure.
 func (h *Handler) wrapV2(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		apiKey := h.Store.Settings().APIKey
-		if apiKey != "" && strings.TrimSpace(r.Header.Get("X-Ingress-Path")) == "" {
+		if apiKey != "" && !h.isTrustedIngressRequest(r) {
 			if !matchesAPIKey(r, apiKey) {
 				w.Header().Set("WWW-Authenticate", "Bearer")
 				writeJSONError(w, http.StatusUnauthorized, "unauthorized")
@@ -31,7 +107,7 @@ func (h *Handler) wrapV2(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-func matchesAPIKey(r *http.Request, expected string) bool {
+func matchesAPIKeyHeader(r *http.Request, expected string) bool {
 	if expected == "" {
 		return true
 	}
@@ -54,9 +130,73 @@ func matchesAPIKey(r *http.Request, expected string) bool {
 	return false
 }
 
+func matchesAPIKey(r *http.Request, expected string) bool {
+	if matchesAPIKeyHeader(r, expected) {
+		return true
+	}
+
+	if c, err := r.Cookie(v2SessionCookieName); err == nil && c.Value != "" {
+		want := v2SessionCookieValue(expected)
+		if subtle.ConstantTimeCompare([]byte(c.Value), []byte(want)) == 1 {
+			return true
+		}
+	}
+
+	return false
+}
+
+// v2CreateSessionHandler exchanges a valid X-API-Key or Authorization: Bearer
+// header for an HttpOnly SameSite=Strict session cookie (domru_v2_session) so
+// LAN browsers can authenticate WebSockets, <img> snapshots, and HLS playback.
+func (h *Handler) v2CreateSessionHandler(w http.ResponseWriter, r *http.Request) {
+	apiKey := h.Store.Settings().APIKey
+	if apiKey == "" {
+		writeJSONPayload(w, http.StatusOK, map[string]any{
+			"status":        "ok",
+			"auth_required": false,
+		})
+		return
+	}
+	if !matchesAPIKeyHeader(r, apiKey) {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     v2SessionCookieName,
+		Value:    v2SessionCookieValue(apiKey),
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteStrictMode,
+		Secure:   r.TLS != nil,
+	})
+	writeJSONPayload(w, http.StatusOK, map[string]any{
+		"status":        "ok",
+		"auth_required": true,
+	})
+}
+
+// v2DeleteSessionHandler clears the domru_v2_session cookie.
+func (h *Handler) v2DeleteSessionHandler(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     v2SessionCookieName,
+		Value:    "",
+		Path:     "/",
+		MaxAge:   -1,
+		HttpOnly: true,
+		SameSite: http.SameSiteStrictMode,
+		Secure:   r.TLS != nil,
+	})
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // registerV2Routes registers all /v2/... HTTP and WebSocket endpoints behind
 // the optional API-key auth middleware.
 func (h *Handler) registerV2Routes(mux *http.ServeMux) {
+	// Browser session cookie exchange (unwrapped; validates API key directly)
+	mux.HandleFunc("POST /v2/auth/session", h.v2CreateSessionHandler)
+	mux.HandleFunc("DELETE /v2/auth/session", h.v2DeleteSessionHandler)
+
 	// Status & runtime settings
 	mux.HandleFunc("GET /v2/status", h.wrapV2(h.v2StatusHandler))
 	mux.HandleFunc("GET /v2/settings", h.wrapV2(h.v2GetSettingsHandler))

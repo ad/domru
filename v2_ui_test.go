@@ -631,12 +631,17 @@ func TestUIHome_V2Dashboard_AllFeatures_Ingress_AndNoSecretLeak(t *testing.T) {
 		"event_type: domru_doorbell_call",
 		"/v2/door?placeID=501&amp;accessControlID=51&amp;entranceID=901",
 		"/v2/calls/answer",
-		// Live incoming-call overlay + WS + Web Audio u-law + getUserMedia uplink
+		// Live incoming-call overlay + WS + Web Audio u-law & A-law + getUserMedia uplink
 		`id="call-card"`,
 		"/v2/ws",
 		"/v2/calls/state",
 		"/v2/ws/call/downlink",
 		"/v2/ws/call/uplink?rate=",
+		"ALAW_TABLE",
+		"PCMA",
+		"/v2/auth/session",
+		"formatTTLSeconds",
+		"data.cameras",
 		"getUserMedia",
 		"AudioContext",
 		"call-answer-btn",
@@ -646,6 +651,17 @@ func TestUIHome_V2Dashboard_AllFeatures_Ingress_AndNoSecretLeak(t *testing.T) {
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("home.html missing expected v2 feature/marker: %q", want)
+		}
+	}
+
+	// Regression checks for fixed UI bugs: go2rtc status/sync must use data.cameras
+	// (not data.streams) and temp-pass TTLs must be formatted from seconds (not raw " мин").
+	for _, forbidden := range []string{
+		"data.streams",
+		`escHtml(t) + ' мин'`,
+	} {
+		if strings.Contains(html, forbidden) {
+			t.Errorf("home.html contains regression pattern %q", forbidden)
 		}
 	}
 

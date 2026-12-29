@@ -119,11 +119,12 @@ All runtime settings can be edited live in the Web UI (**Настройки ин
 ### API Key Protection for `/v2/...`
 
 - By default, `/v2/...` endpoints allow unauthenticated LAN access.
-- When `DOMRU_API_KEY` (or `settings.api_key` in `account.json`) is set, **every `/v2/...` HTTP, SSE, and WebSocket request** requires either:
+- When `DOMRU_API_KEY` (or `settings.api_key` in `account.json`) is set, **every `/v2/...` HTTP, SSE, and WebSocket request** requires one of:
   - `Authorization: Bearer <key>`
   - `X-API-Key: <key>`
+  - A valid `HttpOnly; SameSite=Strict` `domru_v2_session` cookie obtained via `POST /v2/auth/session` (used automatically by the LAN Web UI for `/v2/ws`, snapshots, and HLS; cleared via `DELETE /v2/auth/session`)
 - Unauthorized requests receive `401 Unauthorized`.
-- Requests proxied through **Home Assistant Ingress** (carrying `X-Ingress-Path`) bypass the `/v2/...` API key check so the built-in sidebar Web UI works seamlessly.
+- Requests proxied through **Home Assistant Ingress** (carrying `X-Ingress-Path` from the trusted HA Supervisor Ingress proxy IP `172.30.32.2`) bypass the `/v2/...` API key check so the built-in sidebar Web UI works seamlessly.
 - Secrets (`access_token`, `refresh_token`, passwords, SMS codes, `go2rtc` password, `webhook_secret`, `api_key`, FCM/SIP secrets, emergency codes, home invites, and temporary pass links) are redacted in logs and masked in `GET /v2/settings`.
 
 ### Supported Environment Variables & CLI Flags
@@ -245,6 +246,7 @@ All `/v2/...` data/action endpoints accept an optional `?accountID=<id>` query p
 
 | Method | Endpoint | Parameters / Body | Description |
 | --- | --- | --- | --- |
+| `POST` / `DELETE` | `/v2/auth/session` | Header `X-API-Key` or `Authorization: Bearer` | Exchange API key for an `HttpOnly; SameSite=Strict` `domru_v2_session` cookie (or clear it with `DELETE`) |
 | `GET` | `/v2/status` | — | App version, API-key flag, per-account brand & FCM status, `go2rtc` status, current SIP call state, notification subscriber count |
 | `GET` | `/v2/settings` | — | Global `go2rtc`, `notifications`, and `api_key` settings (secrets masked) |
 | `PUT` | `/v2/settings` | JSON `{api_key?, go2rtc?, notifications?}` | Update global runtime settings and apply live to active managers |
@@ -748,6 +750,7 @@ conditions:
     state_not:
       - idle
       - ended
+      - error
       - unknown
       - unavailable
 card:

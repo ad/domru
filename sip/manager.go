@@ -81,8 +81,9 @@ type SipManager struct {
 }
 
 type activeSession struct {
-	sip *sipSession
-	rtp *RTPSession
+	sip         *sipSession
+	rtp         *RTPSession
+	payloadType int
 }
 
 // NewManager creates a SipManager with defaults applied for unset fields.
@@ -121,6 +122,27 @@ func (m *SipManager) Holding() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.held != nil
+}
+
+// PayloadType returns the negotiated G.711 RTP payload type (PayloadTypePCMU or
+// PayloadTypePCMA) for the active or held SIP call, defaulting to PayloadTypePCMU.
+func (m *SipManager) PayloadType() int {
+	m.mu.Lock()
+	active := m.active
+	held := m.held
+	m.mu.Unlock()
+
+	if active != nil {
+		return active.payloadType
+	}
+	if held != nil {
+		if inv, _ := held.getInvite(); inv != nil {
+			if offer, ok := ExtractAudioOffer(inv.Body); ok && offer.PayloadType == PayloadTypePCMA {
+				return PayloadTypePCMA
+			}
+		}
+	}
+	return PayloadTypePCMU
 }
 
 // Detach clears OnEnded/OnCancelled callbacks so a displaced call cannot notify
@@ -291,7 +313,7 @@ func (m *SipManager) Accept(ctx context.Context, onDownlink func([]byte), uplink
 	}
 
 	m.mu.Lock()
-	m.active = &activeSession{sip: held, rtp: rtpSess}
+	m.active = &activeSession{sip: held, rtp: rtpSess, payloadType: rtpSess.payloadType}
 	committed = true
 	m.mu.Unlock()
 	return nil

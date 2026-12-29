@@ -1294,3 +1294,143 @@ func assertAuthErrorKey(t *testing.T, err error, wantKey string) *AuthError {
 	}
 	return ae
 }
+
+func TestRefreshSession(t *testing.T) {
+	traceparentRe := regexp.MustCompile(`^00-[0-9a-f]{32}-[0-9a-f]{16}-01$`)
+
+	t.Run("success-with-brand-ua-gzip-and-bearer-header", func(t *testing.T) {
+		var captured http.Header
+		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet || r.URL.Path != refreshSessionPath {
+				t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			}
+			captured = r.Header.Clone()
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Content-Encoding", "gzip")
+			gz := gzip.NewWriter(w)
+			_, _ = gz.Write([]byte(`{"operatorId":1,"tokenType":"Bearer","accessToken":"fresh-access-123","refreshToken":"fresh-refresh-456"}`))
+			_ = gz.Close()
+		})
+
+		logger := &captureLogger{}
+		c := newTestClient(handler, WithLogger(logger))
+		brand := BrandMyHome
+		tokens, err := c.RefreshSession(context.Background(), Credentials{
+			AccessToken:  "old-access-secret",
+			RefreshToken: "old-refresh-secret",
+			AccountID:    "ACC-99",
+			OperatorID:   1,
+			UUID:         "uuid-refresh-1",
+			Brand:        &brand,
+			Device:       DeviceProfile{Manufacturer: "Google", Model: "Pixel 9"},
+		})
+		if err != nil {
+			t.Fatalf("RefreshSession failed: %v", err)
+		}
+		if tokens.AccessToken != "fresh-access-123" || tokens.RefreshToken != "fresh-refresh-456" {
+			t.Fatalf("unexpected tokens: %+v", tokens)
+		}
+		if captured.Get("Bearer") != "old-refresh-secret" {
+			t.Fatalf("expected Bearer refresh header, got %q", captured.Get("Bearer"))
+		}
+		if captured.Get("Authorization") != "" {
+			t.Fatalf("refresh path must not send Authorization header, got %q", captured.Get("Authorization"))
+		}
+		if captured.Get("Operator") != "1" {
+			t.Fatalf("expected Operator: 1, got %q", captured.Get("Operator"))
+		}
+		if captured.Get("Accept-Encoding") != "gzip" {
+			t.Fatalf("expected Accept-Encoding: gzip, got %q", captured.Get("Accept-Encoding"))
+		}
+		if !traceparentRe.MatchString(captured.Get("traceparent")) {
+			t.Fatalf("invalid traceparent: %q", captured.Get("traceparent"))
+		}
+		if !strings.Contains(captured.Get("User-Agent"), "Google Pixel 9 | Android 16 | ntk | 9.13.0 (91300000) | ACC-99 | 1 | uuid-refresh-1 | null") {
+			t.Fatalf("unexpected 9.13.0 UA: %q", captured.Get("User-Agent"))
+		}
+		logText := logger.Text()
+		for _, secret := range []string{"old-access-secret", "old-refresh-secret", "fresh-access-123", "fresh-refresh-456"} {
+			if strings.Contains(logText, secret) {
+				t.Fatalf("secret %q leaked into logs:\n%s", secret, logText)
+			}
+		}
+	})
+
+	t.Run("skips-when-refresh-empty-or-equal-to-access", func(t *testing.T) {
+		var hits atomic.Int32
+		c := newTestClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hits.Add(1)
+			w.WriteHeader(http.StatusOK)
+		}))
+
+		for _, creds := range []Credentials{
+			{AccessToken: "tok", RefreshToken: ""},
+			{AccessToken: "same-tok", RefreshToken: "same-tok"},
+		} {
+			if _, err := c.RefreshSession(context.Background(), creds); !errors.Is(err, ErrTokenExpired) {
+				t.Fatalf("expected ErrTokenExpired, got %v", err)
+			}
+		}
+		if hits.Load() != 0 {
+			t.Fatalf("expected 0 network calls when refresh token unavailable, got %d", hits.Load())
+		}
+	})
+
+	t.Run("409-returns-ErrTokenExpired", func(t *testing.T) {
+		c := newTestClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"errorMessage":"sensitive-raw-body-leak-check"}`))
+		}))
+		_, err := c.RefreshSession(context.Background(), Credentials{
+			AccessToken:  "old-access",
+			RefreshToken: "expired-refresh-secret",
+			OperatorID:   74,
+			UUID:         "u-409",
+		})
+		if !errors.Is(err, ErrTokenExpired) {
+			t.Fatalf("expected ErrTokenExpired on 409, got %v", err)
+		}
+		if strings.Contains(err.Error(), "sensitive-raw-body-leak-check") || strings.Contains(err.Error(), "expired-refresh-secret") {
+			t.Fatalf("409 error leaked raw body or token: %v", err)
+		}
+	})
+
+	t.Run("waf-detection-and-no-body-leak-on-500", func(t *testing.T) {
+		cWAF := newTestClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(fixtureShape1))
+		}))
+		_, err := cWAF.RefreshSession(context.Background(), Credentials{
+			AccessToken:  "old-access",
+			RefreshToken: "ref-waf-secret",
+			OperatorID:   74,
+			UUID:         "u-waf",
+		})
+		if !IsServicePipeBlock(err) {
+			t.Fatalf("expected ServicePipeBlockError, got %v", err)
+		}
+		if strings.Contains(err.Error(), "ref-waf-secret") {
+			t.Fatalf("WAF error leaked refresh token: %v", err)
+		}
+
+		c500 := newTestClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"detail":"SUPER_SECRET_INTERNAL_TRACE_XYZ"}`))
+		}))
+		_, err = c500.RefreshSession(context.Background(), Credentials{
+			AccessToken:  "old-access",
+			RefreshToken: "ref-500-secret",
+			OperatorID:   74,
+			UUID:         "u-500",
+		})
+		if err == nil || ErrorStatus(err) != http.StatusInternalServerError {
+			t.Fatalf("expected 500 error, got %v", err)
+		}
+		if strings.Contains(err.Error(), "SUPER_SECRET_INTERNAL_TRACE_XYZ") || strings.Contains(err.Error(), "ref-500-secret") {
+			t.Fatalf("500 error leaked body or token: %v", err)
+		}
+	})
+}

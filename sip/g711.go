@@ -130,6 +130,14 @@ func ALawToLinear(a byte) int16 {
 	return alawDecodeTable[a]
 }
 
+// CodecName returns the short SDP/WebSocket codec name ("PCMA" for PT=8, "PCMU" otherwise).
+func CodecName(payloadType int) string {
+	if payloadType == PayloadTypePCMA {
+		return "PCMA"
+	}
+	return "PCMU"
+}
+
 // SilenceByte returns the G.711 silence byte for payloadType (0xFF for PCMU, 0xD5 for PCMA).
 func SilenceByte(payloadType int) byte {
 	if payloadType == PayloadTypePCMA {

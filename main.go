@@ -61,13 +61,19 @@ func main() {
 		log.Println("shutdown signal received; stopping server and background managers")
 	}
 
-	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancelShutdown()
+	// Close long-lived SSE/WebSocket subscriber streams first so http.Server.Shutdown
+	// drains promptly, then give background managers their own fresh shutdown budget.
+	h.CloseSubscribers()
 
-	if err := server.Shutdown(shutdownCtx); err != nil {
+	httpShutdownCtx, cancelHTTPShutdown := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelHTTPShutdown()
+	if err := server.Shutdown(httpShutdownCtx); err != nil {
 		log.Printf("http server shutdown: %v", err)
 	}
-	if err := h.Shutdown(shutdownCtx); err != nil {
+
+	rtShutdownCtx, cancelRTShutdown := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancelRTShutdown()
+	if err := h.Shutdown(rtShutdownCtx); err != nil {
 		log.Printf("runtime shutdown: %v", err)
 	}
 }

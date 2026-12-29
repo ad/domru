@@ -27,10 +27,12 @@ const (
 	maxUplinkFrameBytes     = 64 * 1024
 )
 
-var callWSUpgrader = websocket.Upgrader{
-	ReadBufferSize:  4096,
-	WriteBufferSize: 4096,
-	CheckOrigin:     func(*http.Request) bool { return true },
+func (h *Handler) callWSUpgrader() websocket.Upgrader {
+	return websocket.Upgrader{
+		ReadBufferSize:  4096,
+		WriteBufferSize: 4096,
+		CheckOrigin:     h.checkWSOrigin,
+	}
 }
 
 func (h *Handler) v2CallsStateHandler(w http.ResponseWriter, _ *http.Request) {
@@ -101,7 +103,8 @@ func (h *Handler) v2CallDownlinkWSHandler(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	conn, err := callWSUpgrader.Upgrade(w, r, nil)
+	upgrader := h.callWSUpgrader()
+	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
 	}
@@ -166,13 +169,25 @@ func (h *Handler) v2CallDownlinkWSHandler(w http.ResponseWriter, r *http.Request
 	}
 	defer stopTimer()
 
+	initialCodec := state.Codec
+	if initialCodec == "" {
+		initialCodec = sip.CodecName(state.PayloadType)
+	}
+
 	flush := func() error {
 		stopTimer()
 		if len(buf) == 0 {
 			return nil
 		}
+		codec := cc.State().Codec
+		if codec == "" {
+			codec = initialCodec
+		}
+		if codec == "" {
+			codec = downlinkCodec
+		}
 		payload, err := json.Marshal(downlinkAudioPayload{
-			Codec:      downlinkCodec,
+			Codec:      codec,
 			SampleRate: downlinkSampleRate,
 			FrameMS:    downlinkFrameMS,
 			Data:       base64.StdEncoding.EncodeToString(buf),
@@ -260,7 +275,8 @@ func (h *Handler) v2CallUplinkWSHandler(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	conn, err := callWSUpgrader.Upgrade(w, r, nil)
+	upgrader := h.callWSUpgrader()
+	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
 	}

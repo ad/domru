@@ -170,6 +170,33 @@ func TestSDP_ParseAndBuildAnswer(t *testing.T) {
 	if _, ok := ExtractAudioOffer("v=0\r\nc=IN IP4 1.2.3.4\r\nm=audio 0 RTP/AVP 0\r\n"); ok {
 		t.Fatalf("expected ExtractAudioOffer to reject port 0")
 	}
+
+	// Prefer PCMU(0) over PCMA(8) even when 8 is listed first: m=audio ... 8 0.
+	offer80 := strings.Join([]string{
+		"v=0",
+		"c=IN IP4 192.168.1.20",
+		"m=audio 25000 RTP/AVP 8 0 101",
+		"a=rtpmap:8 PCMA/8000",
+		"a=rtpmap:0 PCMU/8000",
+		"",
+	}, "\r\n")
+	ao80, ok := ExtractAudioOffer(offer80)
+	if !ok || ao80.PayloadType != PayloadTypePCMU || ao80.Codec != "PCMU/8000" {
+		t.Fatalf("expected m=audio ... 8 0 to prefer PCMU(0), got %+v ok=%v", ao80, ok)
+	}
+
+	// Fall back to PCMA(8) when PCMU(0) is absent.
+	offer8Only := strings.Join([]string{
+		"v=0",
+		"c=IN IP4 192.168.1.21",
+		"m=audio 25002 RTP/AVP 8 101",
+		"a=rtpmap:8 PCMA/8000",
+		"",
+	}, "\r\n")
+	ao8, ok := ExtractAudioOffer(offer8Only)
+	if !ok || ao8.PayloadType != PayloadTypePCMA || ao8.Codec != "PCMA/8000" {
+		t.Fatalf("expected PCMA-only offer to select PCMA(8), got %+v ok=%v", ao8, ok)
+	}
 }
 
 // --- 4. STUN unit tests ---------------------------------------------------- //
@@ -441,6 +468,7 @@ type mockSIPServer struct {
 	seenBye       []*Message
 	dropFirstOK   bool
 	autoACK       bool
+	offerFormats  string // defaults to "0 8"
 
 	tryingCh   chan struct{}
 	okCh       chan *Message
@@ -590,18 +618,30 @@ func (s *mockSIPServer) handleReq(msg *Message, addr *net.UDPAddr) {
 }
 
 func (s *mockSIPServer) sendForkedInvite(addr *net.UDPAddr) {
-	offerSDP := strings.Join([]string{
+	s.mu.Lock()
+	formats := s.offerFormats
+	s.mu.Unlock()
+	if formats == "" {
+		formats = "0 8"
+	}
+	offerLines := []string{
 		"v=0",
 		"o=mockpanel 1 1 IN IP4 127.0.0.1",
 		"s=MockPanel",
 		"c=IN IP4 127.0.0.1",
 		"t=0 0",
-		fmt.Sprintf("m=audio %d RTP/AVP 0 8", s.rtpPort()),
-		"a=rtpmap:0 PCMU/8000",
-		"a=rtpmap:8 PCMA/8000",
-		"a=sendrecv",
-		"",
-	}, "\r\n")
+		fmt.Sprintf("m=audio %d RTP/AVP %s", s.rtpPort(), formats),
+	}
+	for _, f := range strings.Fields(formats) {
+		switch f {
+		case "0":
+			offerLines = append(offerLines, "a=rtpmap:0 PCMU/8000")
+		case "8":
+			offerLines = append(offerLines, "a=rtpmap:8 PCMA/8000")
+		}
+	}
+	offerLines = append(offerLines, "a=sendrecv", "")
+	offerSDP := strings.Join(offerLines, "\r\n")
 	inv := strings.Join([]string{
 		fmt.Sprintf("INVITE sip:%s@%s SIP/2.0", s.login, addr.String()),
 		"Via: SIP/2.0/UDP 127.0.0.1:5060;branch=z9hG4bK-hop1",
@@ -1550,5 +1590,158 @@ func TestCallController_MaxActiveCallGuard(t *testing.T) {
 	}
 	if ctrl.State().Phase != PhaseIdle {
 		t.Fatalf("expected idle after MaxActiveCall guard, got %s", ctrl.State().Phase)
+	}
+}
+
+func TestCallController_PCMAOnlyNegotiationEndToEnd(t *testing.T) {
+	srv := newMockSIPServer(t, "pcmauser", "pcmapass", "sip.pcma.test")
+	defer srv.close()
+	srv.setOptions(false, true)
+	srv.mu.Lock()
+	srv.offerFormats = "8"
+	srv.mu.Unlock()
+
+	mockG2R := &mockGo2RTCCallStreams{}
+	var (
+		bridgeMu   sync.Mutex
+		bridgePT   int
+		bridgeArgs []string
+		sawALawSil atomic.Bool
+	)
+
+	ctrl := NewCallController(ControllerOptions{
+		MintSipDevice: func(_ context.Context, _, _, _ string) (*proptech.SipDevice, error) {
+			return &proptech.SipDevice{
+				ID:       "dev-pcma",
+				Login:    "pcmauser",
+				Password: "pcmapass",
+				Realm:    "sip.pcma.test",
+			}, nil
+		},
+		FCMToken:              func(string) string { return "fcm-tok-pcma" },
+		PushAppID:             func(string) string { return proptech.BrandMyHome.SIPPushAppID },
+		CameraResolver:        func(_, _, _ string) string { return "cam-pcma" },
+		Go2RTC:                mockG2R,
+		ManagerConfig:         ManagerConfig{LocalIP: "127.0.0.1"},
+		RegistrarAddrOverride: srv.sipAddrStr(),
+		DetectLANIP:           func() string { return "127.0.0.1" },
+		BridgeFactory: func(hostIP string, payloadType int) *AudioBridge {
+			bridgeMu.Lock()
+			bridgePT = payloadType
+			bridgeMu.Unlock()
+			return NewAudioBridge(hostIP, payloadType,
+				WithListenAddr("127.0.0.1:0"),
+				WithKeepaliveGap(25*time.Millisecond),
+				WithProcessRunner(func(_ context.Context, _ string, args ...string) (Process, error) {
+					bridgeMu.Lock()
+					bridgeArgs = append([]string(nil), args...)
+					bridgeMu.Unlock()
+					p := newFakeFFmpegProcess()
+					go func() {
+						defer p.finish()
+						buf := make([]byte, 512)
+						for {
+							n, err := p.stdinR.Read(buf)
+							if n > 0 && bytes.Contains(buf[:n], []byte{SilencePCMA, SilencePCMA, SilencePCMA, SilencePCMA}) {
+								sawALawSil.Store(true)
+							}
+							if err != nil {
+								return
+							}
+						}
+					}()
+					return p, nil
+				}),
+			)
+		},
+		IdleResetDelay: 50 * time.Millisecond,
+	})
+	defer ctrl.Shutdown()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	ctrl.HandleDoorbellEvent(ctx, fcm.DoorbellEvent{
+		AccountID:       "acc-1",
+		EventType:       "ring",
+		PushType:        "CALL_INCOMING",
+		PlaceID:         "p1",
+		AccessControlID: "ac1",
+		CallID:          "call-pcma-1",
+		CallInvalidated: time.Now().UTC().Add(30 * time.Second).Format(time.RFC3339),
+	})
+	select {
+	case <-srv.tryingCh:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("did not receive 100 Trying")
+	}
+	time.Sleep(30 * time.Millisecond)
+
+	if err := ctrl.Answer(ctx, "call-pcma-1"); err != nil {
+		t.Fatalf("Answer PCMA-only failed: %v", err)
+	}
+
+	st := ctrl.State()
+	if st.Phase != PhaseActive || st.PayloadType != PayloadTypePCMA || st.Codec != "PCMA" {
+		t.Fatalf("expected active PCMA(8) state, got %+v", st)
+	}
+
+	bridgeMu.Lock()
+	gotPT := bridgePT
+	gotArgs := strings.Join(bridgeArgs, " ")
+	bridgeMu.Unlock()
+	if gotPT != PayloadTypePCMA || !strings.Contains(gotArgs, "-f alaw") {
+		t.Fatalf("expected AudioBridge PT=8 with -f alaw, got pt=%d args=%q", gotPT, gotArgs)
+	}
+
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for time.Now().Before(deadline) && !sawALawSil.Load() {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !sawALawSil.Load() {
+		t.Fatalf("expected AudioBridge to write A-law silence (0xD5) to ffmpeg stdin")
+	}
+
+	// Feed uplink PCM and verify peer receives RTP packets with PT=8 and non-0xD5 A-law voice.
+	pcm8 := make([]byte, 160*2)
+	for i := 0; i < 160; i++ {
+		val := int16(12000 * math.Sin(2*math.Pi*1000*float64(i)/8000))
+		binary.LittleEndian.PutUint16(pcm8[i*2:i*2+2], uint16(val))
+	}
+	if !ctrl.FeedUplink(pcm8, 8000) {
+		t.Fatalf("FeedUplink returned false")
+	}
+
+	sawPCMAVoice := false
+	_ = srv.rtpConn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	buf := make([]byte, 2048)
+	for i := 0; i < 20 && !sawPCMAVoice; i++ {
+		n, _, err := srv.rtpConn.ReadFromUDP(buf)
+		if err != nil {
+			break
+		}
+		if pkt, ok := ParseRTPPacket(buf[:n]); ok && pkt.PayloadType == PayloadTypePCMA && len(pkt.Payload) == G711FrameBytes {
+			for _, b := range pkt.Payload {
+				if b != SilencePCMA {
+					sawPCMAVoice = true
+					break
+				}
+			}
+		}
+	}
+	if !sawPCMAVoice {
+		t.Fatalf("mock RTP peer never received PT=8 non-silence A-law uplink")
+	}
+
+	// Hangup cleanly, then verify AddDownlinkSink on ended/idle immediately invokes onEnd.
+	if err := ctrl.Hangup(ctx, "call-pcma-1"); err != nil {
+		t.Fatalf("Hangup failed: %v", err)
+	}
+
+	var immediateEnd atomic.Bool
+	unsub := ctrl.AddDownlinkSink(nil, func() { immediateEnd.Store(true) })
+	unsub()
+	if !immediateEnd.Load() {
+		t.Fatalf("AddDownlinkSink on ended call must immediately invoke onEnd")
 	}
 }

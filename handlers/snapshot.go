@@ -2,80 +2,50 @@ package handlers
 
 import (
 	"bytes"
-	"context"
 	"fmt"
 	jpeg "image/jpeg"
 	"log"
 	"net/http"
 	"strconv"
-	"time"
 
 	"github.com/fogleman/gg"
 	"github.com/golang/freetype/truetype"
 	"golang.org/x/image/font/gofont/goregular"
 )
 
-// SnapshotHandler ...
+// SnapshotHandler serves GET /snapshot?placeID=...&accessControlID=...[&accountID=...].
 func (h *Handler) SnapshotHandler(w http.ResponseWriter, r *http.Request) {
-	var (
-		body   []byte
-		err    error
-		client = http.DefaultClient
-	)
-
 	query := r.URL.Query()
 	placeID := query.Get("placeID")
 	accessControlID := query.Get("accessControlID")
 
-	url := fmt.Sprintf(API_VIDEO_SNAPSHOT, placeID, accessControlID)
-	// log.Println("/snapshotHandler", url)
+	var (
+		body []byte
+		err  error
+	)
 
-	request, err := http.NewRequest("GET", url, nil)
-	if err != nil {
-		log.Println("snapshotHandler", err)
-
-		return
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second*30)
-	defer cancel()
-	request = request.WithContext(ctx)
-
-	operator := strconv.Itoa(h.Config.Operator)
-
-	// Конвертируем placeID из строки в int64
-	placeIDInt, _ := strconv.ParseInt(placeID, 10, 64)
-
-	rt := WithHeader(client.Transport)
-	rt.Set("Host", API_HOST)
-	rt.Set("User-Agent", GenerateUserAgent(h.Config.Operator, h.Config.UUID, placeIDInt))
-	rt.Set("Operator", operator)
-	rt.Set("Authorization", "Bearer "+h.Config.Token)
-	client.Transport = rt
-
-	resp, err := client.Do(request)
-	if err != nil {
-		log.Println("snapshotHandler", "connect error")
-
-		return
-	}
-
-	defer func() {
-		err2 := resp.Body.Close()
-		if err2 != nil {
-			log.Println(err2)
-		}
-	}()
-
-	body, err = ReadResponseBody(resp)
-
+	acc, err := h.resolveAccount(r, placeID, "")
 	if err == nil {
-		contentType := http.DetectContentType(body)
+		placeIDInt, _ := strconv.ParseInt(placeID, 10, 64)
+		targetURL := h.apiURL(fmt.Sprintf(API_VIDEO_SNAPSHOT, placeID, accessControlID))
 
-		if resp.StatusCode != 200 {
-			err = fmt.Errorf("wrong response, code: %d, result: %s", resp.StatusCode, string(body))
-		} else if contentType != "image/jpeg" {
-			err = fmt.Errorf("wrong response, code: %d, Content-Type: %s, result: %s", resp.StatusCode, contentType, string(body))
+		var status int
+		status, body, err = h.doAccountRequest(
+			r.Context(),
+			acc,
+			http.MethodGet,
+			targetURL,
+			nil,
+			placeIDInt,
+			"",
+		)
+		if err == nil {
+			contentType := http.DetectContentType(body)
+			if status != http.StatusOK {
+				err = fmt.Errorf("wrong response, code: %d, result: %s", status, string(body))
+			} else if contentType != "image/jpeg" {
+				err = fmt.Errorf("wrong response, code: %d, Content-Type: %s, result: %s", status, contentType, string(body))
+			}
 		}
 	}
 
@@ -98,39 +68,33 @@ func (h *Handler) SnapshotHandler(w http.ResponseWriter, r *http.Request) {
 		dc.Fill()
 		dc.SetHexColor("#ffffff")
 		dc.DrawStringWrapped(
-			err.Error(),       // text
-			float64(width/2),  // block x pos
-			float64(height/2), // block y pos
-			0.5,               // text x pos
-			0,                 // text y pos
-			float64(width/2),  // width
-			1,                 // linespacing
-			gg.AlignCenter,    // align
+			err.Error(),
+			float64(width/2),
+			float64(height/2),
+			0.5,
+			0,
+			float64(width/2),
+			1,
+			gg.AlignCenter,
 		)
 		dc.Clip()
 
 		b := bytes.Buffer{}
-
-		var opt jpeg.Options
-		opt.Quality = 75
-		err = jpeg.Encode(&b, dc.Image(), &opt)
-		if err != nil {
-			log.Printf("png.Encode: %s", err)
+		opt := jpeg.Options{Quality: 75}
+		if encErr := jpeg.Encode(&b, dc.Image(), &opt); encErr != nil {
+			log.Printf("jpeg.Encode: %s", encErr)
 			w.WriteHeader(http.StatusInternalServerError)
-
 			return
 		}
 
-		if _, err := w.Write(b.Bytes()); err != nil {
-			log.Println("snapshotHandler", "unable to write image.")
+		if _, writeErr := w.Write(b.Bytes()); writeErr != nil {
+			log.Println("snapshotHandler: unable to write error image")
 		}
-
 		return
 	}
 
 	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
-
-	if _, err := w.Write(body); err != nil {
-		log.Println("snapshotHandler", "unable to write image.")
+	if _, writeErr := w.Write(body); writeErr != nil {
+		log.Println("snapshotHandler: unable to write image")
 	}
 }

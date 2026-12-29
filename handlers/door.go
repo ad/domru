@@ -1,30 +1,22 @@
 package handlers
 
 import (
-	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
 	"strconv"
-	"time"
 )
 
-// Door ...
+// Door opens the access control specified by placeID and accessControlID,
+// routing to the account specified by ?accountID, cached place owner, or primary.
 func (h *Handler) Door(r *http.Request) (string, error) {
-	var (
-		body   []byte
-		err    error
-		client = http.DefaultClient
-	)
-
 	type doorData struct {
 		Name string `json:"name"`
 	}
 
-	buf := new(bytes.Buffer)
-	if err = json.NewEncoder(buf).Encode(&doorData{Name: "accessControlOpen"}); err != nil {
+	payload, err := json.Marshal(&doorData{Name: "accessControlOpen"})
+	if err != nil {
 		return "", err
 	}
 
@@ -32,69 +24,44 @@ func (h *Handler) Door(r *http.Request) (string, error) {
 	placeID := query.Get("placeID")
 	accessControlID := query.Get("accessControlID")
 
-	url := fmt.Sprintf(API_OPEN_DOOR, placeID, accessControlID)
-
-	request, err := http.NewRequest("POST", url, buf)
+	acc, err := h.resolveAccount(r, placeID, "")
 	if err != nil {
 		return "", err
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second*30)
-	defer cancel()
-
-	request = request.WithContext(ctx)
-
-	operator := strconv.Itoa(h.Config.Operator)
-
-	// Конвертируем placeID из строки в int64
 	placeIDInt, _ := strconv.ParseInt(placeID, 10, 64)
+	targetURL := h.apiURL(fmt.Sprintf(API_OPEN_DOOR, placeID, accessControlID))
 
-	rt := WithHeader(client.Transport)
-	rt.Set("Host", API_HOST)
-	rt.Set("Content-Type", "application/json; charset=UTF-8")
-	rt.Set("User-Agent", GenerateUserAgent(h.Config.Operator, h.Config.UUID, placeIDInt))
-	rt.Set("Operator", operator)
-	rt.Set("Authorization", "Bearer "+h.Config.Token)
-	client.Transport = rt
-
-	resp, err := client.Do(request)
+	status, body, err := h.doAccountRequest(
+		r.Context(),
+		acc,
+		http.MethodPost,
+		targetURL,
+		payload,
+		placeIDInt,
+		"application/json; charset=UTF-8",
+	)
 	if err != nil {
 		return "", err
 	}
-
-	defer func() {
-		err2 := resp.Body.Close()
-		if err2 != nil {
-			log.Println(err2)
-		}
-	}()
-
-	// log.Printf("%#v", resp)
-
-	if resp.StatusCode == 409 { // Conflict (tokent already expired)
-		return "token can't be refreshed", nil
-	}
-
-	if body, err = ReadResponseBody(resp); err != nil {
-		return "", err
+	if status == http.StatusConflict {
+		return ErrTokenExpired.Error(), nil
 	}
 
 	return string(body), nil
 }
 
-// DoorHandler ...
+// DoorHandler serves GET/POST /door.
 func (h *Handler) DoorHandler(w http.ResponseWriter, r *http.Request) {
-	// log.Println("/doorHandler")
-
 	data, err := h.Door(r)
 	if err != nil {
-		data = err.Error()
-		log.Println("doorHandler", err.Error())
+		log.Println("doorHandler:", err.Error())
+		writeJSONError(w, httpStatusForAccountErr(err), err.Error())
+		return
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-
 	if _, err := w.Write([]byte(data)); err != nil {
-		log.Println("doorHandler", err.Error())
+		log.Println("doorHandler:", err.Error())
 	}
 }

@@ -91,8 +91,6 @@ input:focus ~ .bar:after {
   width: 50%;
 }
 
-
-
 button {
   font-size: 14px;
   display: inline-block;
@@ -151,8 +149,10 @@ figure {
         <figure>
             <h1>Введите код из смс</h1>
             <form action="{{ .HassioIngress }}/sms" method="post">
-                <input type="hidden" name="phone" value="{{ .Phone }}"><input type="hidden" name="{{ .Index }}" value="%s">
-                <div class="group">      
+                <input type="hidden" name="phone" value="{{ .Phone }}">
+                <input type="hidden" name="index" value="{{ .Index }}">
+                <input type="hidden" name="session" value="{{ .SessionID }}">
+                <div class="group">
                     <input type="text" required id="code" name="code" value="" placeholder="1234">
                     <span class="bar"></span>
                     <label>Код из sms</label>

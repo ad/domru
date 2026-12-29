@@ -9,88 +9,50 @@ import (
 	"net/http"
 	"os"
 	"strings"
-	"time"
 )
 
-// HANetwork ...
+// HANetwork queries the Home Assistant supervisor for the host IPv4 address.
 func (h *Handler) HANetwork() (string, error) {
-	var (
-		body             []byte
-		err              error
-		client           = &http.Client{}
-		supervisor_token string
-	)
-
-	if val, ok := os.LookupEnv("SUPERVISOR_TOKEN"); ok {
-		supervisor_token = val
-		log.Printf("supervisor_token %s", supervisor_token)
-	} else {
+	supervisorToken, ok := os.LookupEnv("SUPERVISOR_TOKEN")
+	if !ok || supervisorToken == "" {
 		return "", fmt.Errorf("supervisor token not set")
 	}
 
-	url := API_HA_NETWORK
+	ctx, cancel := context.WithTimeout(context.Background(), defaultRequestTimeout)
+	defer cancel()
 
-	request, err := http.NewRequest("GET", url, nil)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, h.haNetURL, nil)
 	if err != nil {
 		return "", err
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second*30)
-	defer cancel()
+	request.Header.Set("Content-Type", "application/json; charset=UTF-8")
+	request.Header.Set("Authorization", "Bearer "+supervisorToken)
 
-	request = request.WithContext(ctx)
-
-	request.Header = http.Header{
-		"Content-Type":  []string{"application/json; charset=UTF-8"},
-		"Authorization": []string{"Bearer " + supervisor_token},
-	}
-
-	resp, err := client.Do(request)
+	resp, err := h.httpClient.Do(request)
 	if err != nil {
-		return "", fmt.Errorf("supervisor ip request %s", err.Error())
+		return "", fmt.Errorf("supervisor ip request: %w", err)
 	}
-
 	defer func() {
-		err2 := resp.Body.Close()
-		if err2 != nil {
-			log.Println(err2)
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			log.Printf("close supervisor response body: %v", closeErr)
 		}
 	}()
 
-	// log.Printf("%+v", resp)
-
-	if body, err = io.ReadAll(resp.Body); err != nil {
-		return "", fmt.Errorf("supervisor ip ReadAll %s", err.Error())
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", fmt.Errorf("supervisor ip ReadAll: %w", err)
 	}
-
-	// log.Println(string(body))
 
 	var haconfig HAConfig
-
 	if err := json.Unmarshal(body, &haconfig); err != nil {
-		return "", fmt.Errorf("supervisor ip Unmarshal %s", err.Error())
+		return "", fmt.Errorf("supervisor ip Unmarshal: %w", err)
 	}
 
-	if haconfig.Result == "ok" && len(haconfig.Data.Interfaces) > 0 {
+	if haconfig.Result == "ok" && len(haconfig.Data.Interfaces) > 0 && len(haconfig.Data.Interfaces[0].Ipv4.Address) > 0 {
 		address := strings.Split(haconfig.Data.Interfaces[0].Ipv4.Address[0], "/")
 		return address[0], nil
 	}
 
 	return "", fmt.Errorf("supervisor ip not found")
 }
-
-// // HANetworkHandler ...
-// func (h *Handler) HANetworkHandler(w http.ResponseWriter, r *http.Request) {
-// 	log.Println("/HANetworkHandler")
-
-// 	data, err := h.HANetwork()
-// 	if err != nil {
-// 		log.Println("HANetworkHandler", err.Error())
-// 	}
-
-// 	w.Header().Set("Content-Type", "application/json")
-
-// 	if _, err := w.Write([]byte(data)); err != nil {
-// 		log.Println("HANetworkHandler", err.Error())
-// 	}
-// }

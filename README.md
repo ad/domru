@@ -4,11 +4,11 @@
         <img src="https://img.shields.io/github/license/ad/domru" alt="GitHub license">
     </a>
     <a href="https://github.com/ad/domru/actions" target="_blank">
-        <img src="https://github.com/ad/domru/workflows/Release%20on%20commit%20or%20tag/badge.svg" alt="GitHub actions status">
+        <img src="https://img.shields.io/github/actions/workflow/status/ad/domru/go.yml?branch=master" alt="GitHub actions status">
     </a>
 </p>
 
-**ad/domru** is inspired by [alexmorbo/domru](https://github.com/alexmorbo/domru), web server what allows you to control your domofon.
+**ad/domru** is inspired by [alexmorbo/domru](https://github.com/alexmorbo/domru), web server what allows you to control your domofon (with single- and multi-account support).
 
 ## 🚀&nbsp; Installation and running
 
@@ -18,7 +18,7 @@ go get -u github.com/ad/domru
 
 ```shell
 cp example.accounts.json accounts.json
-domru -login=1234567890 -operator=2 -token=... -refresh=... -port=18000
+domru -config=accounts.json -login=1234567890 -operator=2 -token=... -refresh=... -port=18000
 ```
 
 ## 🚀&nbsp; Or Docker
@@ -32,14 +32,11 @@ open http://localhost:8080/login
 
 enter phone number in format 79xxxxxxxxx
 choose your address
-enter sms code, you will see received token and refresh token
-
-restart docker container
-
-docker run --name domru --rm -p 8080:18000 -e DOMRU_PORT=18000 -v $(pwd)/accounts.json:/share/domofon/account.json ad/domru:latest
-
-now go to http://localhost:8080
+enter sms code — the account is saved automatically and you will be redirected to /
+use "+ Добавить аккаунт" on / to authorize additional accounts
 ```
+
+Existing single-account `/share/domofon/account.json` files are automatically migrated to the multi-account format while keeping backward compatibility for existing endpoints and Home Assistant configurations.
 
 ## 🚀&nbsp; Or Docker Compose
 ```
@@ -55,30 +52,37 @@ You can find docker image in packages section of this github repository or pull 
 
 ## Endpoints and methods
 
+All action and data endpoints default to the primary account (or automatically match the account that owns `placeID`/`cameraID`) and accept an optional `accountID` query parameter to target a specific account. `/cameras`, `/places`, and `/finances` also accept `accountID=all` (or `all=1`) to return aggregated data across all enabled accounts.
+
 | Endpoint | Method | Description |
 | --- | --- | --- |
-| `/` | GET | Main interface |
-| `/login` | GET/POST | Auth interface |
-| `/login/address` | POST | Get address by `phone` and `index` |
-| `/sms` | POST | Request sms by `code` |
-| `/cameras` | GET | Get list of camera |
-| `/door` | GET/POST | Open door by `placeID` and `accessControlID` |
-| `/events` | GET | Get list of events |
-| `/events/last` | GET | Get last event |
-| `/finances` | GET | Get finance info |
+| `/` | GET | Main multi-account interface and Home Assistant config |
+| `/login` | GET/POST | Auth interface to add/re-authorize an account |
+| `/login/address` | GET/POST | Request SMS code for selected `phone`, `index`, and `session` |
+| `/sms` | POST | Confirm SMS `code` and save account |
+| `/accounts` | GET/POST | List configured accounts (JSON, without tokens) / add account |
+| `/accounts/{id}` | GET/PUT/DELETE | Get, update, or delete an account |
+| `/accounts/{id}/enable` | POST | Enable an account |
+| `/accounts/{id}/disable` | POST | Disable an account |
+| `/accounts/{id}/primary` | POST | Set an enabled account as primary |
+| `/cameras` | GET | Get list of cameras (`?accountID=<id>` or `?accountID=all`) |
+| `/door` | GET/POST | Open door by `placeID` and `accessControlID` (optional `accountID`) |
+| `/events` | GET | Get list of events by `placeID` (optional `accountID`) |
+| `/events/last` | GET | Get last event by `placeID` (optional `accountID`) |
+| `/finances` | GET | Get finance info (`?accountID=<id>` or `?accountID=all`) |
 | `/operators` | GET | Get operators list |
-| `/places` | GET | Get places list |
-| `/snapshot` | GET | Get snapshot by `placeID` and `accessControlID` |
-| `/stream` | GET | Get link to stream by `cameraID`, optionally `placeID` to select the entrance |
+| `/places` | GET | Get places list (`?accountID=<id>` or `?accountID=all`) |
+| `/snapshot` | GET | Get snapshot by `placeID` and `accessControlID` (optional `accountID`) |
+| `/stream` | GET | Get link to stream by `cameraID`, optional `placeID` (entrance) and `accountID` |
 
 
 ## 🤝&nbsp; Found a bug? Missing a specific feature?
 
-Feel free to **file a new issue** with a respective title and description on the the [ad/domru](https://github.com/ad/domru/issues) repository. If you already found a solution to your problem, **we would love to review your pull request**!
+Feel free to **file a new issue** with a respective title and description on the [ad/domru](https://github.com/ad/domru/issues) repository. If you already found a solution to your problem, **we would love to review your pull request**!
 
 ## ✅&nbsp; Requirements
 
-Requires a **Go version higher or equal to 1.24**.
+Requires a **Go version higher or equal to 1.27**.
 
 ## 📘&nbsp; License
 

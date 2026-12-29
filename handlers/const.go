@@ -1,25 +1,29 @@
 package handlers
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/ad/domru/config"
+)
 
 const (
 	API_HOST = "myhome.proptech.ru"
 
 	API_HA_NETWORK = "http://supervisor/network/info"
 
-	API_AUTH_LOGIN            = "https://myhome.proptech.ru/auth/v2/login/%s"
-	API_AUTH_CONFIRMATION     = "https://myhome.proptech.ru/auth/v2/confirmation/%s"
-	API_AUTH_CONFIRMATION_SMS = "https://myhome.proptech.ru/auth/v2/auth/%s/confirmation"
+	API_AUTH_LOGIN            = "/auth/v2/login/%s"
+	API_AUTH_CONFIRMATION     = "/auth/v2/confirmation/%s"
+	API_AUTH_CONFIRMATION_SMS = "/auth/v2/auth/%s/confirmation"
 
-	API_CAMERAS           = "https://myhome.proptech.ru/rest/v1/forpost/cameras"
-	API_OPEN_DOOR         = "https://myhome.proptech.ru/rest/v1/places/%s/accesscontrols/%s/actions"
-	API_FINANCES          = "https://myhome.proptech.ru/rest/v1/subscribers/profiles/finances"
-	API_SUBSCRIBER_PLACES = "https://myhome.proptech.ru/rest/v1/subscriberplaces"
-	API_VIDEO_SNAPSHOT    = "https://myhome.proptech.ru/rest/v1/places/%s/accesscontrols/%s/videosnapshots"
-	API_CAMERA_GET_STREAM = "https://myhome.proptech.ru/rest/v1/forpost/cameras/%s/video"
-	API_REFRESH_SESSION   = "https://myhome.proptech.ru/auth/v2/session/refresh"
-	API_EVENTS            = "https://myhome.proptech.ru/rest/v1/places/%s/events?allowExtentedActions=true"
-	API_OPERATORS         = "https://myhome.proptech.ru/public/v1/operators"
+	API_CAMERAS           = "/rest/v1/forpost/cameras"
+	API_OPEN_DOOR         = "/rest/v1/places/%s/accesscontrols/%s/actions"
+	API_FINANCES          = "/rest/v1/subscribers/profiles/finances"
+	API_SUBSCRIBER_PLACES = "/rest/v1/subscriberplaces"
+	API_VIDEO_SNAPSHOT    = "/rest/v1/places/%s/accesscontrols/%s/videosnapshots"
+	API_CAMERA_GET_STREAM = "/rest/v1/forpost/cameras/%s/video"
+	API_REFRESH_SESSION   = "/auth/v2/session/refresh"
+	API_EVENTS            = "/rest/v1/places/%s/events?allowExtentedActions=true"
+	API_OPERATORS         = "/public/v1/operators"
 )
 
 // GenerateUserAgent создает User-Agent с operatorID, UUID и placeID
@@ -59,6 +63,7 @@ type ConfirmResponse struct {
 type AccountsPageData struct {
 	Accounts      []Account
 	Phone         string
+	SessionID     string
 	HassioIngress string
 	LoginError    string
 }
@@ -72,38 +77,67 @@ type LoginPageData struct {
 type SMSPageData struct {
 	Phone         string
 	Index         string
+	SessionID     string
 	HassioIngress string
 	LoginError    string
 }
 
+type AccessControl struct {
+	ID   int    `json:"id"`
+	Name string `json:"name"`
+}
+
+type PlaceItem struct {
+	ID    int `json:"id"`
+	Place struct {
+		ID      int `json:"id"`
+		Address struct {
+			VisibleAddress string `json:"visibleAddress"`
+		} `json:"address"`
+		AccessControls []AccessControl `json:"accessControls"`
+	} `json:"place"`
+	Subscriber struct {
+		ID        int    `json:"id"`
+		Name      string `json:"name"`
+		AccountID string `json:"accountId"`
+	} `json:"subscriber"`
+	Blocked bool `json:"blocked"`
+}
+
 type Places struct {
-	Data []struct {
-		ID    int `json:"id"`
-		Place struct {
-			ID      int `json:"id"`
-			Address struct {
-				VisibleAddress string `json:"visibleAddress"`
-			} `json:"address"`
-			AccessControls []struct {
-				ID   int    `json:"id"`
-				Name string `json:"name"`
-			} `json:"accessControls"`
-		} `json:"place"`
-		Subscriber struct {
-			ID        int    `json:"id"`
-			Name      string `json:"name"`
-			AccountID string `json:"accountId"`
-		} `json:"subscriber"`
-		Blocked bool `json:"blocked"`
-	} `json:"data"`
+	Data []PlaceItem `json:"data"`
+}
+
+type CameraItem struct {
+	ID       int    `json:"ID"`
+	Name     string `json:"Name"`
+	IsActive int    `json:"IsActive"`
 }
 
 type Cameras struct {
-	Data []struct {
-		ID       int    `json:"ID"`
-		Name     string `json:"Name"`
-		IsActive int    `json:"IsActive"`
-	} `json:"data"`
+	Data []CameraItem `json:"data"`
+}
+
+// AccountSummary is the public, token-free representation of a configured account.
+type AccountSummary struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	ContractID string `json:"contract_id,omitempty"`
+	Login      int    `json:"login"`
+	Operator   int    `json:"operator"`
+	UUID       string `json:"uuid"`
+	Enabled    bool   `json:"enabled"`
+	Primary    bool   `json:"primary"`
+}
+
+type AccountDashboard struct {
+	Account   config.Account
+	IsPrimary bool
+	Slug      string
+	Cameras   Cameras
+	Places    Places
+	Finances  Finances
+	Error     string
 }
 
 type HomePageData struct {
@@ -111,12 +145,28 @@ type HomePageData struct {
 	HostIP        string
 	Port          string
 	LoginError    string
-	Phone         string
-	Token         string
-	RefreshToken  string
-	Cameras       Cameras
-	Places        Places
-	Finances      Finances
+	Accounts      []AccountDashboard
+	AllAccounts   []AccountSummary
+}
+
+type AggregatedCamera struct {
+	ID          int    `json:"ID"`
+	Name        string `json:"Name"`
+	IsActive    int    `json:"IsActive"`
+	AccountID   string `json:"account_id"`
+	AccountName string `json:"account_name"`
+}
+
+type AggregatedPlace struct {
+	PlaceItem
+	AccountID   string `json:"account_id"`
+	AccountName string `json:"account_name"`
+}
+
+type AggregatedFinance struct {
+	Finances
+	AccountID   string `json:"account_id"`
+	AccountName string `json:"account_name"`
 }
 
 type HAConfig struct {

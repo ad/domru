@@ -212,22 +212,24 @@ type DashboardPlace struct {
 }
 
 type AccountDashboard struct {
-	Account       AccountSummary
-	BrandCode     string
-	BrandLabel    string
-	FCMEnabled    bool
-	FCMPhase      string
-	FCMConnected  bool
-	FCMBadgeClass string
-	FCMBadgeLabel string
-	SIPEnabled    bool
-	IsPrimary     bool
-	Slug          string
-	Finances      DashboardFinances
-	Places        []DashboardPlace
-	Cameras       []DashboardCamera
-	FirstCameraID string
-	Error         string
+	Account           AccountSummary
+	BrandCode         string
+	BrandLabel        string
+	FCMEnabled        bool
+	FCMPhase          string
+	FCMConnected      bool
+	FCMBadgeClass     string
+	FCMBadgeLabel     string
+	SIPEnabled        bool
+	IsPrimary         bool
+	Slug              string
+	Finances          DashboardFinances
+	Places            []DashboardPlace
+	Cameras           []DashboardCamera
+	CamerasIncomplete bool
+	FCMNotice         string
+	FirstCameraID     string
+	Error             string
 }
 
 type HomePageData struct {

@@ -1408,7 +1408,7 @@ func TestV2RealtimeSSEWebSocketHAAndWebhook(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SSE connect failed: %v", err)
 	}
-	defer sseResp.Body.Close()
+	defer func() { _ = sseResp.Body.Close() }()
 	sseScanner := bufio.NewScanner(sseResp.Body)
 	// Read initial ": connected" comment + blank line.
 	for sseScanner.Scan() {
@@ -1423,7 +1423,7 @@ func TestV2RealtimeSSEWebSocketHAAndWebhook(t *testing.T) {
 	if err != nil {
 		t.Fatalf("WS connect failed: %v", err)
 	}
-	defer wsConn.Close()
+	defer func() { _ = wsConn.Close() }()
 
 	// Publish doorbell ring event
 	hub.Publish(notify.Event{
@@ -1493,7 +1493,6 @@ type mockSIPPanel struct {
 	clientRTP    *net.UDPAddr
 	callID       string
 	fromTag      string
-	toTag        string
 	gotAnswer200 chan struct{}
 	gotBye       chan struct{}
 	uplinkFrames [][]byte
@@ -1657,6 +1656,13 @@ func (p *mockSIPPanel) hasNonSilenceUplink() bool {
 	return false
 }
 
+func closeResponse(t *testing.T, resp *http.Response) {
+	t.Helper()
+	if err := resp.Body.Close(); err != nil {
+		t.Errorf("close response: %v", err)
+	}
+}
+
 func TestV2CallsAnswerDownlinkUplinkAndDoorAutoHangup(t *testing.T) {
 	panel := startMockSIPPanel(t)
 
@@ -1700,7 +1706,7 @@ func TestV2CallsAnswerDownlinkUplinkAndDoorAutoHangup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
+	closeResponse(t, resp)
 	if resp.StatusCode != http.StatusConflict {
 		t.Fatalf("expected 409 on idle downlink WS, got %d", resp.StatusCode)
 	}
@@ -1708,7 +1714,7 @@ func TestV2CallsAnswerDownlinkUplinkAndDoorAutoHangup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
+	closeResponse(t, resp)
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("expected 400 on invalid uplink rate, got %d", resp.StatusCode)
 	}
@@ -1734,7 +1740,7 @@ func TestV2CallsAnswerDownlinkUplinkAndDoorAutoHangup(t *testing.T) {
 	}
 	var st sip.CallStateSnapshot
 	_ = json.NewDecoder(resp.Body).Decode(&st)
-	resp.Body.Close()
+	closeResponse(t, resp)
 	if st.Phase != sip.PhaseRinging || st.CallID != "call-e2e-1" {
 		t.Fatalf("expected ringing call-e2e-1, got %+v", st)
 	}
@@ -1744,7 +1750,7 @@ func TestV2CallsAnswerDownlinkUplinkAndDoorAutoHangup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
+	closeResponse(t, resp)
 	if resp.StatusCode != http.StatusConflict {
 		t.Fatalf("expected 409 for mismatched callID, got %d", resp.StatusCode)
 	}
@@ -1755,7 +1761,7 @@ func TestV2CallsAnswerDownlinkUplinkAndDoorAutoHangup(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = json.NewDecoder(resp.Body).Decode(&st)
-	resp.Body.Close()
+	closeResponse(t, resp)
 	if resp.StatusCode != http.StatusOK || st.Phase != sip.PhaseActive {
 		t.Fatalf("expected 200 active after answer, got %d %+v", resp.StatusCode, st)
 	}
@@ -1781,13 +1787,13 @@ func TestV2CallsAnswerDownlinkUplinkAndDoorAutoHangup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("downlink WS dial failed: %v", err)
 	}
-	defer dlConn.Close()
+	defer func() { _ = dlConn.Close() }()
 
 	ulConn, _, err := websocket.DefaultDialer.Dial(uplinkURL, nil)
 	if err != nil {
 		t.Fatalf("uplink WS dial failed: %v", err)
 	}
-	defer ulConn.Close()
+	defer func() { _ = ulConn.Close() }()
 
 	// Send 2 PCMU frames from panel -> downlink WS should emit 1 batched 320-byte JSON message.
 	frame1 := bytes.Repeat([]byte{0x2A}, 160)
@@ -1842,7 +1848,7 @@ func TestV2CallsAnswerDownlinkUplinkAndDoorAutoHangup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
+	closeResponse(t, resp)
 	if resp.StatusCode != http.StatusOK || !doorOpened.Load() {
 		t.Fatalf("POST /v2/door failed: %d", resp.StatusCode)
 	}
@@ -1872,7 +1878,7 @@ func TestV2CallsAnswerDownlinkUplinkAndDoorAutoHangup(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = json.NewDecoder(resp.Body).Decode(&st)
-	resp.Body.Close()
+	closeResponse(t, resp)
 	if st.Phase != sip.PhaseEnded {
 		t.Fatalf("expected ended phase after door open, got %+v", st)
 	}
@@ -1894,7 +1900,7 @@ func TestV2CallsAnswerDownlinkUplinkAndDoorAutoHangup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
+	closeResponse(t, resp)
 	if resp.StatusCode != http.StatusConflict {
 		t.Fatalf("expected 409 for mismatched hangup callID, got %d", resp.StatusCode)
 	}
@@ -1904,7 +1910,7 @@ func TestV2CallsAnswerDownlinkUplinkAndDoorAutoHangup(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = json.NewDecoder(resp.Body).Decode(&st)
-	resp.Body.Close()
+	closeResponse(t, resp)
 	if resp.StatusCode != http.StatusOK || st.Phase != sip.PhaseEnded {
 		t.Fatalf("expected 200 ended after /v2/calls/hangup, got %d %+v", resp.StatusCode, st)
 	}
@@ -1924,7 +1930,7 @@ func startMockMTalkPair(t *testing.T) (fcm.MTalkDialer, func()) {
 		conns = append(conns, clientConn, serverConn)
 		mu.Unlock()
 		go func() {
-			defer serverConn.Close()
+			defer func() { _ = serverConn.Close() }()
 			if err := fcm.ReadMCSVersion(serverConn); err != nil {
 				return
 			}
@@ -1991,9 +1997,10 @@ func TestV2LifecycleAccountReconcileAndShutdown(t *testing.T) {
 		case "/api/mh-customer-device/mobile/public/v1/customers/device-installations":
 			w.WriteHeader(http.StatusOK)
 		case "/rest/v1/subscriberNotifications":
-			if r.Method == http.MethodPost {
+			switch r.Method {
+			case http.MethodPost:
 				registerCalls.Add(1)
-			} else if r.Method == http.MethodDelete {
+			case http.MethodDelete:
 				unregisterCalls.Add(1)
 			}
 			w.WriteHeader(http.StatusOK)

@@ -960,10 +960,10 @@ func TestQueryContractsAllBranches(t *testing.T) {
 
 		c := newTestClient(handler)
 		_, err := c.QueryContracts(context.Background(), "9990000002")
-		assertAuthErrorKey(t, err, AuthErrUnregistered)
+		_ = assertAuthErrorKey(t, err, AuthErrUnregistered)
 
 		_, err = c.QueryContracts(context.Background(), "badlogin")
-		assertAuthErrorKey(t, err, AuthErrInvalidLogin)
+		_ = assertAuthErrorKey(t, err, AuthErrInvalidLogin)
 	})
 
 	t.Run("300-and-307-invalid-contract-payloads", func(t *testing.T) {
@@ -985,7 +985,7 @@ func TestQueryContractsAllBranches(t *testing.T) {
 			})
 			c := newTestClient(handler)
 			_, err := c.QueryContracts(context.Background(), "9990000001")
-			assertAuthErrorKey(t, err, AuthErrUnknownStatus)
+			_ = assertAuthErrorKey(t, err, AuthErrUnknownStatus)
 		}
 	})
 }
@@ -1044,7 +1044,7 @@ func TestVerifyPasswordFlow(t *testing.T) {
 		})
 		ec := newTestClient(errHandler)
 		_, err := ec.VerifyPassword(context.Background(), "1000001", "wrongpw")
-		assertAuthErrorKey(t, err, AuthErrInvalidPassword)
+		_ = assertAuthErrorKey(t, err, AuthErrInvalidPassword)
 	}
 }
 
@@ -1206,7 +1206,7 @@ func TestAuthErrorMappingPrecedenceAndSanitization(t *testing.T) {
 	}
 	c := NewClient(WithBaseURL(mockBaseURL), WithHTTPClient(failClient))
 	_, err := c.VerifySMSCode(context.Background(), "9990000001", contract, "1111")
-	assertAuthErrorKey(t, err, AuthErrCannotConnect)
+	_ = assertAuthErrorKey(t, err, AuthErrCannotConnect)
 }
 
 func TestQueryLoginSubscriber(t *testing.T) {
@@ -1249,7 +1249,7 @@ func TestQueryLoginSubscriber(t *testing.T) {
 
 		c := newTestClient(handler, WithCredentials(Credentials{AccessToken: "T"}))
 		_, err := c.QueryLoginSubscriber(context.Background())
-		assertAuthErrorKey(t, err, AuthErrNoContracts)
+		_ = assertAuthErrorKey(t, err, AuthErrNoContracts)
 	})
 
 	t.Run("unknown-account-when-multiple-subscribers", func(t *testing.T) {
@@ -1263,7 +1263,7 @@ func TestQueryLoginSubscriber(t *testing.T) {
 
 		c := newTestClient(handler, WithCredentials(Credentials{AccessToken: "T"}))
 		_, err := c.QueryLoginSubscriber(context.Background())
-		assertAuthErrorKey(t, err, AuthErrUnknownAccount)
+		_ = assertAuthErrorKey(t, err, AuthErrUnknownAccount)
 	})
 
 	t.Run("401-maps-to-unauthorized", func(t *testing.T) {
@@ -1273,7 +1273,7 @@ func TestQueryLoginSubscriber(t *testing.T) {
 
 		c := newTestClient(handler, WithCredentials(Credentials{AccessToken: "BAD"}))
 		_, err := c.QueryLoginSubscriber(context.Background())
-		assertAuthErrorKey(t, err, AuthErrUnauthorized)
+		_ = assertAuthErrorKey(t, err, AuthErrUnauthorized)
 		if !IsUnauthorized(err) {
 			t.Fatalf("expected IsUnauthorized(err) to be true through AuthError unwrap")
 		}

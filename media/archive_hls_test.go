@@ -226,7 +226,7 @@ func TestArchiveHLS_SessionLifecycleFileServingAndPathTraversal(t *testing.T) {
 	if got := rec.Header().Get("Content-Type"); got != "video/mp2t" {
 		t.Fatalf("segment Content-Type = %q, want video/mp2t", got)
 	}
-	if string(rec.Body.Bytes()) != string(segmentContent) {
+	if rec.Body.String() != string(segmentContent) {
 		t.Fatalf("segment body mismatch")
 	}
 

@@ -156,7 +156,7 @@ func TestSSEBroadcastAndDisconnectCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SSE connect 1: %v", err)
 	}
-	defer resp1.Body.Close()
+	defer func() { _ = resp1.Body.Close() }()
 
 	if ct := resp1.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/event-stream") {
 		t.Fatalf("unexpected Content-Type: %q", ct)
@@ -172,7 +172,7 @@ func TestSSEBroadcastAndDisconnectCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SSE connect 2: %v", err)
 	}
-	defer resp2.Body.Close()
+	defer func() { _ = resp2.Body.Close() }()
 
 	if got := hub.SubscriberCount(); got != 2 {
 		t.Fatalf("SubscriberCount = %d, want 2", got)
@@ -222,7 +222,7 @@ func TestSSEBroadcastAndDisconnectCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SSE after close: %v", err)
 	}
-	defer respClosed.Body.Close()
+	defer func() { _ = respClosed.Body.Close() }()
 	if respClosed.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("closed hub SSE status = %d, want 503", respClosed.StatusCode)
 	}
@@ -245,13 +245,13 @@ func TestWebSocketBroadcastAndDisconnectCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("WS dial 1: %v", err)
 	}
-	defer c1.Close()
+	defer func() { _ = c1.Close() }()
 
 	c2, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
 	if err != nil {
 		t.Fatalf("WS dial 2: %v", err)
 	}
-	defer c2.Close()
+	defer func() { _ = c2.Close() }()
 
 	if got := hub.SubscriberCount(); got != 2 {
 		t.Fatalf("SubscriberCount = %d, want 2", got)
@@ -613,7 +613,7 @@ func TestSSEKeepaliveComment(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SSE connect: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	reader := bufio.NewReader(resp.Body)
 	for {
@@ -822,7 +822,7 @@ func TestCloseSubscribersUnblocksSSEWhileKeepingDeliveryWorkersAlive(t *testing.
 	if err != nil {
 		t.Fatalf("SSE GET failed: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	waitUntil(t, 2*time.Second, func() bool { return hub.SubscriberCount() == 1 }, "SSE subscriber registered")
 

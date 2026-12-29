@@ -257,13 +257,14 @@ func MP4Complete(data []byte) bool {
 		size := uint64(binary.BigEndian.Uint32(data[offset : offset+4]))
 		kind := data[offset+4 : offset+8]
 		header := uint64(isoBoxHeaderSize)
-		if size == 1 {
+		switch size {
+		case 1:
 			header = isoBoxLargeHeaderSize
 			if offset+header > total {
 				return false
 			}
 			size = binary.BigEndian.Uint64(data[offset+8 : offset+16])
-		} else if size == 0 {
+		case 0:
 			return bytes.Equal(kind, []byte("moov"))
 		}
 		if size < header || size > total-offset {

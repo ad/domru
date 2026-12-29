@@ -85,7 +85,7 @@ func DetectLANIP() string {
 	if err != nil {
 		return "127.0.0.1"
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if addr, ok := conn.LocalAddr().(*net.UDPAddr); ok && addr.IP != nil {
 		return addr.IP.String()
 	}
@@ -210,10 +210,7 @@ func (b *AudioBridge) Go2RTCSrc() string {
 
 // Start launches ffmpeg, binds the persistent HTTP listener on an OS-chosen port,
 // and starts the broadcast and silence-keepalive goroutines.
-func (b *AudioBridge) Start(ctx context.Context) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
+func (b *AudioBridge) Start(_ context.Context) error {
 	b.mu.Lock()
 	if b.started {
 		b.mu.Unlock()
@@ -301,7 +298,7 @@ func (b *AudioBridge) acceptLoop(ctx context.Context, ln net.Listener) {
 
 func (b *AudioBridge) handleClient(ctx context.Context, conn net.Conn) {
 	defer b.wg.Done()
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 
 	// Drain HTTP request headers (tolerating short probes without full headers).
 	_ = conn.SetReadDeadline(time.Now().Add(bridgeClientReqTimeout))

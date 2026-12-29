@@ -1183,7 +1183,7 @@ func TestAudioBridge_TSAlignmentSilenceKeepaliveAndReconnect(t *testing.T) {
 	time.Sleep(25 * time.Millisecond)
 
 	c2, r2 := connectClient()
-	defer c2.Close()
+	defer func() { _ = c2.Close() }()
 	time.Sleep(25 * time.Millisecond)
 
 	// Write misaligned split across another packet boundary (50B + 138B = 188B).

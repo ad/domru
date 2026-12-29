@@ -89,7 +89,7 @@ func (h *EventHub) deliverHA(job haDeliveryJob) {
 		h.logf("notify: HA event delivery failed (%s): %s", redactURL(job.endpoint), redactSecrets(err.Error(), job.token))
 		return
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxDrainBytes))
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -116,7 +116,7 @@ func (h *EventHub) deliverWebhook(job webhookDeliveryJob) {
 		h.logf("notify: webhook delivery failed (%s): %s", redactURL(job.targetURL), redactSecrets(err.Error(), job.secret))
 		return
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxDrainBytes))
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {

@@ -458,6 +458,31 @@ func newHandlerHTTPClient(h http.Handler) *http.Client {
 
 // --- 5. Mock HTTP Registration & Brand Mismatch Re-Registration ------------ //
 
+func TestGCMRetryReusesRegistration(t *testing.T) {
+	var first string
+	attempts := 0
+	r := NewRegistrar(newHandlerHTTPClient(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		attempts++
+		body, _ := io.ReadAll(req.Body)
+		if req.Header.Get("Authorization") != "AidLogin 123:456" {
+			t.Fatal("wrong authorization")
+		}
+		if attempts == 1 {
+			first = string(body)
+			_, _ = io.WriteString(w, "Error=PHONE_REGISTRATION_ERROR")
+			return
+		}
+		if string(body) != first {
+			t.Fatal("registration changed on retry")
+		}
+		_, _ = io.WriteString(w, "token=ok")
+	})))
+	token, err := r.GCMRegister(t.Context(), proptech.BrandSmartDomru, 123, 456)
+	if err != nil || token != "ok" || attempts != 2 {
+		t.Fatalf("attempts=%d err=%v", attempts, err)
+	}
+}
+
 func TestRegistrarFullFlowReuseAndBrandMismatch(t *testing.T) {
 	var checkinCount, gcmCount, fisCount, fcmRegCount atomic.Int32
 	var lastCheckinID atomic.Uint64
@@ -742,7 +767,7 @@ func TestLoopbackMTalkReceivesEncryptedDoorbellEventsAndHeartbeats(t *testing.T)
 	ackCount := atomic.Int32{}
 
 	serveConn := func(conn net.Conn) {
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 
 		// 1. Handshake: read version + LoginRequest.
 		if err := ReadMCSVersion(conn); err != nil {
@@ -958,7 +983,7 @@ func TestMTalkAbortsAfterSequentialErrors(t *testing.T) {
 	dialer := func(_ context.Context, _ string) (net.Conn, error) {
 		c1, c2 := net.Pipe()
 		go func() {
-			defer c2.Close()
+			defer func() { _ = c2.Close() }()
 			// Accept login then immediately drop socket (connect -> login -> EOF loop).
 			// LoginResponse must NOT reset sequentialErrors, so listener aborts after 3!
 			_ = ReadMCSVersion(c2)
@@ -982,7 +1007,11 @@ func TestMTalkAbortsAfterSequentialErrors(t *testing.T) {
 		Logf:                func(string, ...any) {},
 		DisableAutoWatchdog: true,
 	})
-	defer listener.Stop(context.Background(), false)
+	defer func() {
+		if err := listener.Stop(context.Background(), false); err != nil {
+			t.Errorf("stop listener: %v", err)
+		}
+	}()
 
 	_ = listener.Start(context.Background())
 
@@ -1013,7 +1042,7 @@ func newHealthyPipeDialer(allowDial *atomic.Bool, attempts *atomic.Int32) MTalkD
 		}
 		c1, c2 := net.Pipe()
 		go func() {
-			defer c2.Close()
+			defer func() { _ = c2.Close() }()
 			_ = ReadMCSVersion(c2)
 			_, _, _ = ReadMCSFrame(c2)
 			_ = WriteMCSVersion(c2)
@@ -1046,7 +1075,11 @@ func TestCircuitBreakerTransitionsBackoffAndRecovery(t *testing.T) {
 		},
 		DisableAutoWatchdog: true,
 	})
-	defer listener.Stop(context.Background(), false)
+	defer func() {
+		if err := listener.Stop(context.Background(), false); err != nil {
+			t.Errorf("stop listener: %v", err)
+		}
+	}()
 
 	base := time.Date(2026, 8, 10, 9, 0, 0, 0, time.UTC)
 
@@ -1169,7 +1202,11 @@ func TestPendingOperatorBindingRetrySchedule(t *testing.T) {
 		Logf:                func(string, ...any) {},
 		DisableAutoWatchdog: true,
 	})
-	defer listener.Stop(context.Background(), false)
+	defer func() {
+		if err := listener.Stop(context.Background(), false); err != nil {
+			t.Errorf("stop listener: %v", err)
+		}
+	}()
 
 	if err := listener.Start(context.Background()); err != nil {
 		t.Fatalf("start: %v", err)
@@ -1284,7 +1321,7 @@ func TestListenerStopDuringConnectAndHeartbeatLoop(t *testing.T) {
 		Dialer: func(_ context.Context, _ string) (net.Conn, error) {
 			c1, c2 := net.Pipe()
 			go func() {
-				defer c2.Close()
+				defer func() { _ = c2.Close() }()
 				_ = ReadMCSVersion(c2)
 				_, _, _ = ReadMCSFrame(c2)
 				_ = WriteMCSVersion(c2)
@@ -1308,7 +1345,11 @@ func TestListenerStopDuringConnectAndHeartbeatLoop(t *testing.T) {
 		Logf:                func(string, ...any) {},
 		DisableAutoWatchdog: true,
 	})
-	defer l2.Stop(context.Background(), false)
+	defer func() {
+		if err := l2.Stop(context.Background(), false); err != nil {
+			t.Errorf("stop listener: %v", err)
+		}
+	}()
 
 	if err := l2.Start(context.Background()); err != nil {
 		t.Fatalf("start l2: %v", err)

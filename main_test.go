@@ -241,33 +241,33 @@ func TestActionEndpoints_ExplicitAndImplicitMultiAccountRouting(t *testing.T) {
 
 	upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		auth := r.Header.Get("Authorization")
-		switch {
-		case r.URL.Path == handlers.API_SUBSCRIBER_PLACES:
+		switch r.URL.Path {
+		case handlers.API_SUBSCRIBER_PLACES:
 			if auth == "Bearer tok-a" {
 				_, _ = w.Write([]byte(`{"data":[{"id":1,"place":{"id":1001}}]}`))
 				return
 			}
 			_, _ = w.Write([]byte(`{"data":[{"id":2,"place":{"id":2002}}]}`))
-		case r.URL.Path == handlers.API_CAMERAS:
+		case handlers.API_CAMERAS:
 			if auth == "Bearer tok-a" {
 				_, _ = w.Write([]byte(`{"data":[{"ID":101,"Name":"A"}]}`))
 				return
 			}
 			_, _ = w.Write([]byte(`{"data":[{"ID":202,"Name":"B"}]}`))
-		case r.URL.Path == "/rest/v1/places/2002/accesscontrols/22/actions":
+		case "/rest/v1/places/2002/accesscontrols/22/actions":
 			if auth != "Bearer tok-b" {
 				http.Error(w, "wrong account for door", http.StatusForbidden)
 				return
 			}
 			_, _ = w.Write([]byte(`{"status":"opened-by-b"}`))
-		case r.URL.Path == "/rest/v1/places/2002/accesscontrols/22/videosnapshots":
+		case "/rest/v1/places/2002/accesscontrols/22/videosnapshots":
 			if auth != "Bearer tok-b" {
 				http.Error(w, "wrong account for snapshot", http.StatusForbidden)
 				return
 			}
 			w.Header().Set("Content-Type", "image/jpeg")
 			_, _ = w.Write(testJPG)
-		case r.URL.Path == "/rest/v1/forpost/cameras/202/video":
+		case "/rest/v1/forpost/cameras/202/video":
 			mu.Lock()
 			lastStreamQuery = r.URL.RawQuery
 			lastStreamUA = r.Header.Get("User-Agent")
@@ -278,7 +278,7 @@ func TestActionEndpoints_ExplicitAndImplicitMultiAccountRouting(t *testing.T) {
 				return
 			}
 			_, _ = w.Write([]byte(`{"data":{"URL":"https://stream.example/cam202.m3u8"}}`))
-		case r.URL.Path == "/rest/v1/places/2002/events":
+		case "/rest/v1/places/2002/events":
 			if auth != "Bearer tok-b" {
 				http.Error(w, "wrong account for events", http.StatusForbidden)
 				return

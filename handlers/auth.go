@@ -9,6 +9,7 @@ import (
 	"hash/fnv"
 	"log"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,6 +17,7 @@ import (
 	"unicode"
 
 	"github.com/ad/domru/config"
+	"github.com/ad/domru/fcm"
 	"github.com/ad/domru/go2rtc"
 	"github.com/ad/domru/proptech"
 	"github.com/google/uuid"
@@ -932,33 +934,39 @@ func (h *Handler) LoginSMSHandler(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, ingressPath+"/", http.StatusSeeOther)
 }
 
-func (h *Handler) fcmBadgeForAccount(acc config.Account) (phase string, connected bool, badgeClass string, badgeLabel string) {
-	if !acc.IsFCMEnabled() {
-		return "disabled", false, "badge-muted", "FCM выкл."
+func fcmBadge(acc config.Account, st *fcm.Status) (phase string, connected bool, badgeClass, badgeLabel, notice string) {
+	if !acc.Enabled || !acc.IsFCMEnabled() {
+		return "disabled", false, "badge-muted", "FCM выключен", ""
 	}
-	st := h.fcmStatusForAccount(acc.ID)
 	if st == nil {
-		return "idle", false, "badge-info", "FCM готов"
+		return "idle", false, "badge-muted", "FCM не запущен", "Аддон пока не принимает уведомления о звонках через FCM."
 	}
 	phase = string(st.Phase)
-	connected = st.Connected
 	switch {
 	case st.Connected && !st.BindingPending:
-		return phase, true, "badge-active", "FCM онлайн"
-	case st.Connected && st.BindingPending:
-		return phase, true, "badge-warn", "FCM (привязка)"
+		return phase, true, "badge-active", "FCM подключён", ""
+	case st.Connected:
+		return phase, true, "badge-warn", "FCM ждёт привязки", "Аддон подключился к Google, но оператор ещё не подтвердил привязку для уведомлений о звонках."
 	case st.Phase == "open":
-		return phase, false, "badge-disabled", "FCM пауза"
-	case st.Phase == "suspect" || st.Phase == "verifying":
-		return phase, false, "badge-warn", "FCM переподкл."
+		notice = "Аддон приостановил подключение после нескольких ошибок. "
+		if st.NextProbeAt != nil {
+			notice += "Следующая попытка " + st.NextProbeAt.UTC().Format("02.01 в 15:04 UTC") + "."
+		} else {
+			notice += "Аддон повторит попытку автоматически."
+		}
+		return phase, false, "badge-warn", "FCM на паузе", "Уведомления о звонках через FCM недоступны. " + notice
+	case st.LastErrorClass == "checkin_error" || st.LastErrorClass == "gcm_register_error" || st.LastErrorClass == "fis_error" || st.LastErrorClass == "fcm_register_error":
+		return phase, false, "badge-disabled", "Ошибка регистрации FCM", "Аддон не смог зарегистрироваться в Google для получения уведомлений о звонках. Он повторит попытку автоматически."
+	case st.LastErrorClass != "" || phase == "suspect" || phase == "verifying":
+		return phase, false, "badge-warn", "FCM нет связи", "Уведомления о звонках через FCM недоступны. Аддон повторит попытку автоматически."
 	default:
-		return phase, false, "badge-muted", "FCM ожидание"
+		return phase, false, "badge-info", "FCM подключается", ""
 	}
 }
 
 func (h *Handler) toAccountUISummary(acc config.Account, primaryID string) AccountUISummary {
 	brand := h.brandForAccount(acc)
-	phase, connected, badgeClass, badgeLabel := h.fcmBadgeForAccount(acc)
+	phase, connected, badgeClass, badgeLabel, _ := fcmBadge(acc, h.fcmStatusForAccount(acc.ID))
 	return AccountUISummary{
 		AccountSummary: toAccountSummary(acc, primaryID),
 		BrandCode:      brand.Code,
@@ -1047,7 +1055,7 @@ func cameraSourceLabel(src string) string {
 
 func (h *Handler) fetchAccountDashboard(ctx context.Context, acc config.Account, isPrimary bool) AccountDashboard {
 	brand := h.brandForAccount(acc)
-	phase, connected, badgeClass, badgeLabel := h.fcmBadgeForAccount(acc)
+	phase, connected, badgeClass, badgeLabel, notice := fcmBadge(acc, h.fcmStatusForAccount(acc.ID))
 
 	dash := AccountDashboard{
 		Account: toAccountSummary(acc, func() string {
@@ -1063,6 +1071,7 @@ func (h *Handler) fetchAccountDashboard(ctx context.Context, acc config.Account,
 		FCMConnected:  connected,
 		FCMBadgeClass: badgeClass,
 		FCMBadgeLabel: badgeLabel,
+		FCMNotice:     notice,
 		SIPEnabled:    acc.IsSIPEnabled(),
 		IsPrimary:     isPrimary,
 		Slug:          slugifyAccountID(acc.ID),
@@ -1077,10 +1086,41 @@ func (h *Handler) fetchAccountDashboard(ctx context.Context, acc config.Account,
 		return dash
 	}
 
-	// Graceful fallback to legacy endpoints (preserves full compatibility with
-	// legacy mocks and older operators that don't expose /rest/v3/subscriber-places).
-	h.populateLegacyAccountDashboard(ctx, acc, &dash)
+	// Only fall back when the operator does not support the modern endpoint.
+	status := proptech.ErrorStatus(v2Err)
+	if !proptech.IsServicePipeBlock(v2Err) && (status == http.StatusNotFound || status == http.StatusMethodNotAllowed || status == http.StatusNotImplemented) {
+		h.populateLegacyAccountDashboard(ctx, acc, &dash)
+	} else {
+		dash.Error = dashboardError(v2Err)
+	}
 	return dash
+}
+
+func dashboardError(err error) string {
+	status := proptech.ErrorStatus(err)
+	if proptech.IsServicePipeBlock(err) {
+		return fmt.Sprintf("Защита оператора ServicePipe заблокировала запрос (HTTP %d). Попробуйте позже.", status)
+	}
+	switch status {
+	case http.StatusUnauthorized, http.StatusConflict:
+		return fmt.Sprintf("Оператор не подтвердил авторизацию (HTTP %d). Войдите в аккаунт заново.", status)
+	case http.StatusForbidden:
+		return "Оператор отказал в доступе (HTTP 403)."
+	case http.StatusTooManyRequests:
+		return "Слишком много запросов (HTTP 429). Попробуйте позже."
+	case 0:
+		var syntax *json.SyntaxError
+		var mismatch *json.UnmarshalTypeError
+		if errors.As(err, &syntax) || errors.As(err, &mismatch) {
+			return "Не удалось распознать ответ оператора. Попробуйте позже."
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			return "Оператор не ответил вовремя. Попробуйте позже."
+		}
+		return "Не удалось получить данные от оператора. Проверьте подключение к интернету."
+	default:
+		return fmt.Sprintf("Оператор вернул ошибку HTTP %d. Попробуйте позже.", status)
+	}
 }
 
 func (h *Handler) populateV2AccountDashboard(ctx context.Context, acc config.Account, v2Places []proptech.SubscriberPlace, dash *AccountDashboard) {
@@ -1162,7 +1202,7 @@ func (h *Handler) populateV2AccountDashboard(ctx context.Context, acc config.Acc
 				return h.ProptechClient().QueryAccessControls(ctx, creds, pid)
 			})
 			if err != nil {
-				addErr("accesscontrols: " + err.Error())
+				addErr("Точки доступа. " + dashboardError(err))
 				return
 			}
 			h.recordV2AccessControls(acc.ID, pid, controls)
@@ -1199,11 +1239,11 @@ func (h *Handler) populateV2AccountDashboard(ctx context.Context, acc config.Acc
 		// 3. Full Camera Discovery (intercom/place/public/neighbor + hidden)
 		go func(idx int, pid string) {
 			defer wg.Done()
-			cams, err := h.discoverPlaceCameras(ctx, acc, pid)
-			if err != nil {
-				return
-			}
+			cams, complete, err := h.discoverCameraSources(ctx, acc, pid)
 			mu.Lock()
+			if err != nil || !complete {
+				dash.CamerasIncomplete = true
+			}
 			perPlaceCams[idx] = cams
 			mu.Unlock()
 		}(i, placeIDStr)
@@ -1297,80 +1337,53 @@ func (h *Handler) populateV2AccountDashboard(ctx context.Context, acc config.Acc
 	}
 }
 
-func (h *Handler) populateLegacyAccountDashboard(ctx context.Context, acc config.Account, dash *AccountDashboard) {
-	var (
-		wg          sync.WaitGroup
-		mu          sync.Mutex
-		errMessages []string
-		legacyCams  Cameras
-		legacyPl    Places
-		legacyFin   *Finances
-	)
+// Keep legacy HTTP routes unchanged while checking status before decoding dashboard data.
+func (h *Handler) legacyDashboardGet(ctx context.Context, acc config.Account, path string, dst any) error {
+	status, body, err := h.doAccountRequest(ctx, acc, http.MethodGet, h.apiURL(path), nil, 0, "application/json; charset=UTF-8")
+	if err != nil {
+		return err
+	}
+	if status < 200 || status >= 300 {
+		return &proptech.OperatorResponseError{Status: status, Method: http.MethodGet, Endpoint: path}
+	}
+	return json.Unmarshal(body, dst)
+}
 
-	addErr := func(msg string) {
-		mu.Lock()
-		errMessages = append(errMessages, msg)
-		mu.Unlock()
+func (h *Handler) populateLegacyAccountDashboard(ctx context.Context, acc config.Account, dash *AccountDashboard) {
+	var legacyPl Places
+	var legacyCams Cameras
+	var legacyFin *Finances
+	var wg sync.WaitGroup
+	var placesErr, camsErr, finErr error
+	wg.Go(func() { placesErr = h.legacyDashboardGet(ctx, acc, API_SUBSCRIBER_PLACES, &legacyPl) })
+	wg.Go(func() { camsErr = h.legacyDashboardGet(ctx, acc, API_CAMERAS, &legacyCams) })
+	wg.Go(func() { finErr = h.legacyDashboardGet(ctx, acc, API_FINANCES, &legacyFin) })
+	wg.Wait()
+
+	if placesErr == nil {
+		h.recordPlaces(acc.ID, legacyPl)
+	} else {
+		legacyPl = Places{}
+	}
+	if camsErr == nil {
+		h.recordCameras(acc.ID, legacyCams)
+	} else {
+		legacyCams = Cameras{}
+		dash.CamerasIncomplete = true
+	}
+	if finErr != nil {
+		legacyFin = nil
 	}
 
-	wg.Add(3)
-	go func() {
-		defer wg.Done()
-		raw, err := h.CamerasForAccount(ctx, acc)
+	var errMessages []string
+	for _, err := range []error{placesErr, camsErr, finErr} {
 		if err != nil {
-			addErr("cameras: " + err.Error())
-			return
+			msg := dashboardError(err)
+			if !slices.Contains(errMessages, msg) {
+				errMessages = append(errMessages, msg)
+			}
 		}
-		if raw == ErrTokenExpired.Error() {
-			addErr("cameras: " + ErrTokenExpired.Error())
-			return
-		}
-		var cams Cameras
-		if err := json.Unmarshal([]byte(raw), &cams); err != nil {
-			addErr("cameras parse: " + err.Error())
-			return
-		}
-		mu.Lock()
-		legacyCams = cams
-		mu.Unlock()
-	}()
-
-	go func() {
-		defer wg.Done()
-		raw, err := h.PlacesForAccount(ctx, acc)
-		if err != nil {
-			addErr("places: " + err.Error())
-			return
-		}
-		if raw == ErrTokenExpired.Error() {
-			addErr("places: " + ErrTokenExpired.Error())
-			return
-		}
-		var places Places
-		if err := json.Unmarshal([]byte(raw), &places); err != nil {
-			addErr("places parse: " + err.Error())
-			return
-		}
-		mu.Lock()
-		legacyPl = places
-		mu.Unlock()
-	}()
-
-	go func() {
-		defer wg.Done()
-		fin, err := h.GetFinancesForAccount(ctx, acc)
-		if err != nil {
-			addErr("finances: " + err.Error())
-			return
-		}
-		if fin != nil {
-			mu.Lock()
-			legacyFin = fin
-			mu.Unlock()
-		}
-	}()
-
-	wg.Wait()
+	}
 
 	if legacyFin != nil {
 		dash.Finances = DashboardFinances{

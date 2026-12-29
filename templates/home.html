@@ -138,6 +138,11 @@
         .api-key-bar { background: var(--warn-bg); border: 1px solid #f4d89e; border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
         .api-key-bar input { padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 13px; min-width: 220px; }
 
+        .guest-message { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin: 0; }
+        .guest-message input, .js-pass-ttl { min-width: 0; max-width: 100%; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font: inherit; }
+        .guest-message input { width: 100%; text-overflow: ellipsis; }
+        .js-pass-ttl { min-width: 90px; }
+        .js-pass-list .alert { margin-bottom: 0; }
         .events-table td { font-size: 13px; }
         .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
         .muted { color: var(--muted); font-size: 12px; }
@@ -291,6 +296,9 @@
                 <span class="muted">+{{ $acc.Account.Login }}</span>
             </div>
 
+            {{ if $acc.FCMNotice }}
+                <div class="alert alert-warn">{{ $acc.FCMNotice }}</div>
+            {{ end }}
             {{ if $acc.Error }}
                 <div class="alert alert-danger">{{ $acc.Error }}</div>
             {{ end }}
@@ -425,13 +433,15 @@
                             </div>
                             <div class="js-invite-result" style="margin-top: 8px;"></div>
                             <div class="js-passes-panel" style="margin-top: 10px; display: none;">
-                                <div class="actions-inline" style="margin-bottom: 8px;">
-                                    <select class="js-pass-ttl" aria-label="Срок действия пропуска"></select>
-                                    <button type="button" class="btn btn-sm js-create-pass"
-                                        data-account-id="{{ $acc.Account.ID }}"
-                                        data-place-id="{{ $place.ID }}">Выдать пропуск</button>
+                                <div class="js-pass-form" hidden>
+                                    <div class="actions-inline" style="margin-bottom: 8px;">
+                                        <select class="js-pass-ttl" aria-label="Срок действия пропуска"></select>
+                                        <button type="button" class="btn btn-sm js-create-pass"
+                                            data-account-id="{{ $acc.Account.ID }}"
+                                            data-place-id="{{ $place.ID }}">Выдать пропуск</button>
+                                    </div>
+                                    <div class="js-pass-controls" style="margin-bottom: 8px;"></div>
                                 </div>
-                                <div class="js-pass-controls" style="margin-bottom: 8px;"></div>
                                 <div class="js-pass-created" style="margin-bottom: 8px;"></div>
                                 <div class="js-pass-list"></div>
                             </div>
@@ -464,8 +474,15 @@
             {{ end }}
 
             <!-- All Cameras (intercom, place, public, neighbor + hidden badge + live/archive/HLS) -->
+            {{ if or $acc.Cameras $acc.CamerasIncomplete (not $acc.Error) }}
+            <div class="sub-title">Камеры{{ if $acc.Cameras }} ({{ len $acc.Cameras }}){{ end }}</div>
+            {{ if $acc.CamerasIncomplete }}
+            <div class="alert alert-warn">Не удалось загрузить полный список камер. Обновите страницу позже.</div>
+            {{ else if not $acc.Cameras }}
+            <p class="muted">Оператор не вернул камер для этого аккаунта.</p>
+            {{ end }}
+            {{ end }}
             {{ if $acc.Cameras }}
-            <div class="sub-title">Камеры ({{ len $acc.Cameras }})</div>
             <div class="cam-grid">
                 {{ range $cam := $acc.Cameras }}
                 <div class="cam-card" data-camera-id="{{ $cam.ID }}" data-place-id="{{ $cam.PlaceID }}" data-account-id="{{ $acc.Account.ID }}">
@@ -573,6 +590,7 @@ camera:
                     <button type="button" class="btn btn-sm btn-secondary" id="go2rtc-sync-btn">Синхронизировать go2rtc</button>
                 </div>
             </div>
+            <div id="go2rtc-status-out" class="alert alert-info" role="status"></div>
             <div id="settings-feedback" class="alert"></div>
             <form id="settings-form">
                 <div class="sub-title" style="margin-top: 0;">go2rtc</div>
@@ -632,7 +650,6 @@ camera:
                     <button type="submit" class="btn">Сохранить настройки</button>
                 </div>
             </form>
-            <div id="go2rtc-status-out" class="muted" style="margin-top: 10px;"></div>
         </section>
     </main>
 
@@ -1465,8 +1482,7 @@ camera:
                     const res = await v2Fetch('/v2/places/' + encodeURIComponent(target.dataset.placeId) + '/invite?accountID=' + encodeURIComponent(target.dataset.accountId), { method: 'POST' });
                     const data = await readJsonSafe(res);
                     if (res.ok && (data.link || data.message)) {
-                        const text = data.message || data.link;
-                        out.innerHTML = '<div class="alert alert-success"><div><strong>Ссылка-приглашение:</strong></div><div class="mono" style="margin:4px 0;word-break:break-all;">' + escHtml(text) + '</div><button type="button" class="btn btn-sm btn-secondary js-copy-text" data-copy="' + escHtml(text) + '">Копировать</button></div>';
+                        out.innerHTML = guestMessage('Приглашение в дом', data.message, data.link);
                     } else {
                         out.innerHTML = '<div class="alert alert-danger">Ошибка: ' + escHtml(data.message || data.error || res.status) + '</div>';
                     }
@@ -1512,10 +1528,13 @@ camera:
             // Copy helper
             if (target.classList.contains('js-copy-text')) {
                 const txt = target.dataset.copy || '';
-                if (navigator.clipboard && txt) {
-                    navigator.clipboard.writeText(txt).then(function() {
-                        target.textContent = 'Скопировано ✓';
-                    }).catch(function() {});
+                const label = target.textContent;
+                try {
+                    await navigator.clipboard.writeText(txt);
+                    target.textContent = 'Скопировано ✓';
+                    setTimeout(function() { target.textContent = label; }, 2000);
+                } catch (_) {
+                    window.prompt('Скопируйте вручную', txt);
                 }
                 return;
             }
@@ -1730,8 +1749,25 @@ camera:
             }
         }
 
+        function guestMessage(title, message, link) {
+            const text = (message || '').trim();
+            const match = text.match(/https?:\/\/[^\s<>"']+/i);
+            const url = (link || (match && match[0]) || '').trim();
+            const description = match ? text.replace(match[0], ' ').replace(/\s+/g, ' ').trim() : text;
+            const full = url && !match && text ? text + '\n' + url : text;
+            let html = '<div class="alert alert-success guest-message"><strong>' + escHtml(title) + '</strong>';
+            if (description) html += '<div>' + escHtml(description) + '</div>';
+            if (url) html += '<input readonly aria-label="Гостевая ссылка" value="' + escHtml(url) + '">';
+            html += '<div class="actions-inline">';
+            if (url) html += '<button type="button" class="btn btn-sm js-copy-text" data-copy="' + escHtml(url) + '">Копировать ссылку</button>';
+            if (full && full !== url) html += '<button type="button" class="btn btn-sm btn-secondary js-copy-text" data-copy="' + escHtml(full) + '">Копировать текст</button>';
+            return html + '</div></div>';
+        }
+
         async function loadTempPasses(box, accId, placeId) {
             const panel = box.querySelector('.js-passes-panel');
+            const form = box.querySelector('.js-pass-form');
+            form.hidden = true;
             const ttlSel = box.querySelector('.js-pass-ttl');
             const ctrlBox = box.querySelector('.js-pass-controls');
             const listBox = box.querySelector('.js-pass-list');
@@ -1747,17 +1783,25 @@ camera:
                     listBox.innerHTML = '<div class="alert alert-warn">Сервис временных пропусков не подключён для этого адреса.</div>';
                     return;
                 }
+                if (!metaRes.ok || !listRes.ok) {
+                    const status = !metaRes.ok ? metaRes.status : listRes.status;
+                    listBox.innerHTML = '<div class="alert alert-danger">Не удалось загрузить пропуска (HTTP ' + status + ').</div>';
+                    return;
+                }
                 const meta = await readJsonSafe(metaRes);
                 const list = await readJsonSafe(listRes);
-                if (metaRes.ok) {
-                    const ttls = Array.isArray(meta.ttls) ? meta.ttls : [];
+                const ttls = Array.isArray(meta.ttls) ? meta.ttls.filter(t => Number(t) > 0) : [];
+                const controls = Array.isArray(meta.access_controls) ? meta.access_controls.filter(c => c.id > 0) : [];
+                if (ttls.length && controls.length) {
                     ttlSel.innerHTML = ttls.map(t => '<option value="' + escHtml(t) + '">' + escHtml(formatTTLSeconds(t)) + '</option>').join('');
-                    const controls = Array.isArray(meta.access_controls) ? meta.access_controls : [];
                     ctrlBox.innerHTML = controls.map(c => '<label class="check-row"><input type="checkbox" class="js-pass-ac" value="' + escHtml(c.id) + '" checked> ' + escHtml(c.name || ('Дверь #' + c.id)) + '</label>').join('');
+                    form.hidden = false;
                 }
                 const passes = Array.isArray(list.data) ? list.data : [];
                 if (!passes.length) {
-                    listBox.innerHTML = '<div class="muted">Активных пропусков нет.</div>';
+                    listBox.innerHTML = form.hidden
+                        ? '<div class="alert alert-warn">Для этого адреса нельзя выдать пропуск.</div>'
+                        : '<div class="muted">Активных пропусков нет.</div>';
                 } else {
                     listBox.innerHTML = passes.map(p => {
                         const cnt = p.openCount ? (' · открытий: ' + p.openCount.left + '/' + p.openCount.max) : '';
@@ -1776,6 +1820,10 @@ camera:
             const createdBox = box.querySelector('.js-pass-created');
             const ttl = parseInt(ttlSel ? ttlSel.value : '0', 10) || 0;
             const acIds = Array.from(box.querySelectorAll('.js-pass-ac:checked')).map(el => parseInt(el.value, 10)).filter(n => n > 0);
+            if (!acIds.length) {
+                createdBox.innerHTML = '<div class="alert alert-warn">Выберите хотя бы одну дверь.</div>';
+                return;
+            }
             createdBox.innerHTML = '<span class="muted">Создание пропуска…</span>';
             try {
                 const res = await v2Fetch('/v2/places/' + encodeURIComponent(placeId) + '/temp-passes?accountID=' + encodeURIComponent(accId), {
@@ -1786,7 +1834,7 @@ camera:
                 const data = await readJsonSafe(res);
                 if (res.ok) {
                     const msg = data.sharedLinkMessage || ('Пропуск #' + data.id + ' создан');
-                    createdBox.innerHTML = '<div class="alert alert-success"><div><strong>Временный пропуск (показывается один раз):</strong></div><div class="mono" style="margin:4px 0;word-break:break-all;">' + escHtml(msg) + '</div><button type="button" class="btn btn-sm btn-secondary js-copy-text" data-copy="' + escHtml(msg) + '">Копировать</button></div>';
+                    createdBox.innerHTML = guestMessage('Временный пропуск. Сохраните его сейчас.', msg);
                     await loadTempPasses(box, accId, placeId);
                 } else {
                     createdBox.innerHTML = '<div class="alert alert-danger">Ошибка: ' + escHtml(data.message || data.error || res.status) + '</div>';

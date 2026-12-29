@@ -356,8 +356,6 @@ func (m *StreamManager) Stop(ctx context.Context) error {
 
 	// Ensure any external Reconcile() call finishes before removing preloads.
 	m.reconcileMu.Lock()
-	m.reconcileMu.Unlock()
-
 	m.mu.Lock()
 	client := m.client
 	preloads := make([]string, 0, len(m.ownedPreloads))
@@ -368,6 +366,7 @@ func (m *StreamManager) Stop(ctx context.Context) error {
 	callStream := m.activeCallStream
 	m.activeCallStream = ""
 	m.mu.Unlock()
+	m.reconcileMu.Unlock()
 
 	if client == nil {
 		return nil
@@ -1006,7 +1005,7 @@ func (m *StreamManager) runRefreshOwner(
 	st := m.stateForLocked(target)
 	st.present = true
 	st.eligible = m.isTargetEligibleLocked(target)
-	needsPreload := st.eligible && !(st.preloaded && st.producerActive)
+	needsPreload := st.eligible && (!st.preloaded || !st.producerActive)
 	if needsPreload {
 		// Claim ownership before the network PUT so Stop() cleans it up even if
 		// cancellation races with a completed server-side PUT.

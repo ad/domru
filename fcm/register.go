@@ -335,7 +335,7 @@ func (r *Registrar) Checkin(ctx context.Context, existingAndroidID, existingSecu
 	if err != nil {
 		return 0, 0, fmt.Errorf("%w: transport error", ErrCheckinFailed)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxRegResponseBytes))
 	if err != nil {
@@ -357,24 +357,36 @@ func (r *Registrar) Checkin(ctx context.Context, existingAndroidID, existingSecu
 
 // GCMRegister performs step 2: POST form to c2dm/register3 with AidLogin header.
 func (r *Registrar) GCMRegister(ctx context.Context, brand proptech.AppBrand, androidID, securityToken uint64) (string, error) {
-	form := url.Values{}
-	form.Set("X-subtype", "wp:"+brand.FCMBundleID+"#"+uuid.NewString())
-	form.Set("app", defaultChromeAppPackage)
-	form.Set("device", strconv.FormatUint(androidID, 10))
-	form.Set("sender", gcmServerKey)
+	// firebase-messaging 0.4.5 retries once with the same app ID and checkin.
+	form := "app=" + defaultChromeAppPackage +
+		"&X-subtype=" + url.QueryEscape("wp:"+brand.FCMBundleID+"#"+uuid.NewString()) +
+		"&device=" + strconv.FormatUint(androidID, 10) + "&sender=" + url.QueryEscape(gcmServerKey)
+	auth := fmt.Sprintf("AidLogin %d:%d", androidID, securityToken)
+	token, err := r.gcmAttempt(ctx, form, auth)
+	if err == nil {
+		return token, nil
+	}
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case <-time.After(time.Second):
+		return r.gcmAttempt(ctx, form, auth)
+	}
+}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.gcmRegisterURL(), strings.NewReader(form.Encode()))
+func (r *Registrar) gcmAttempt(ctx context.Context, form, auth string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.gcmRegisterURL(), strings.NewReader(form))
 	if err != nil {
 		return "", fmt.Errorf("%w: build request", ErrGCMRegisterFailed)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Authorization", fmt.Sprintf("AidLogin %d:%d", androidID, securityToken))
+	req.Header.Set("Authorization", auth)
 
 	resp, err := r.httpClient().Do(req)
 	if err != nil {
 		return "", fmt.Errorf("%w: transport error", ErrGCMRegisterFailed)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxRegResponseBytes))
 	if err != nil {
@@ -430,7 +442,7 @@ func (r *Registrar) CreateInstallation(ctx context.Context, brand proptech.AppBr
 	if err != nil {
 		return "", "", fmt.Errorf("%w: transport error", ErrFISFailed)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxRegResponseBytes))
 	if err != nil {
@@ -491,7 +503,7 @@ func (r *Registrar) RegisterFCM(ctx context.Context, brand proptech.AppBrand, gc
 	if err != nil {
 		return "", fmt.Errorf("%w: transport error", ErrFCMRegisterFailed)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxRegResponseBytes))
 	if err != nil {

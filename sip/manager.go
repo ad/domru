@@ -256,11 +256,7 @@ func (m *SipManager) RegisterAndHold(ctx context.Context, creds Credentials, pus
 
 // Accept answers a held INVITE with 200 OK + G.711 SDP and starts bidirectional
 // UDP RTP audio (downlink dispatched to onDownlink, uplink sourced from uplinkProvider).
-func (m *SipManager) Accept(ctx context.Context, onDownlink func([]byte), uplinkProvider func() []byte) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-
+func (m *SipManager) Accept(_ context.Context, onDownlink func([]byte), uplinkProvider func() []byte) error {
 	m.mu.Lock()
 	held := m.held
 	m.held = nil
@@ -834,7 +830,7 @@ func outboundIP(target *net.UDPAddr) string {
 	if err != nil {
 		return "127.0.0.1"
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if local, ok := conn.LocalAddr().(*net.UDPAddr); ok && local.IP != nil {
 		return local.IP.String()
 	}

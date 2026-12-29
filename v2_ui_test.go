@@ -592,7 +592,7 @@ func TestUIHome_V2Dashboard_AllFeatures_Ingress_AndNoSecretLeak(t *testing.T) {
 		// Brand & FCM badges
 		"Электронный город",
 		"Дом.ру",
-		"FCM выкл.",
+		"FCM выключен",
 		// Finances (nullable amountSum on 501 + 450 on 602)
 		"320.5₽",
 		"125₽",
@@ -718,8 +718,39 @@ func TestUIHome_DoesNotPanicOnEmptyPlacesOrCameras(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET / empty places status = %d: %s", rec.Code, rec.Body.String())
 	}
+	html := rec.Body.String()
+	if !strings.Contains(html, "Оператор не вернул камер") {
+		t.Fatal("missing empty camera state")
+	}
+	btn, out, form := strings.Index(html, `id="go2rtc-sync-btn"`), strings.Index(html, `id="go2rtc-status-out"`), strings.Index(html, `id="settings-form"`)
+	if btn < 0 || out <= btn || form <= out {
+		t.Fatal("go2rtc result must follow buttons before settings form")
+	}
 	if strings.Contains(rec.Body.String(), "tok-empty") {
 		t.Fatalf("leaked token on empty dashboard")
+	}
+}
+
+func TestDashboardIncompleteCameras(t *testing.T) {
+	store, _, mux := newV2TestEnv(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/rest/v3/subscriber-places":
+			_, _ = fmt.Fprint(w, `{"data":[{"id":1,"place":{"id":501,"operatorId":1}}]}`)
+		case "/rest/v1/places/501/cameras":
+			w.WriteHeader(http.StatusBadGateway)
+		default:
+			_, _ = fmt.Fprint(w, `{"data":[]}`)
+		}
+	}))
+	if _, err := store.Add(config.Account{Name: "Partial", Login: 79110000000, Operator: 2, Token: "test-token", UUID: "test-uuid", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	html := rec.Body.String()
+	if !strings.Contains(html, "Не удалось загрузить полный список камер") || strings.Contains(html, "Оператор не вернул камер") {
+		t.Fatal("camera source failure must not look like an empty catalog")
 	}
 }
 
@@ -750,6 +781,119 @@ func TestCallSnapshotDoesNotReusePreviousCamera(t *testing.T) {
  if(!callSnapImg.src.startsWith('/v2/places/10/accesscontrols/16/snapshot')) throw Error(callSnapImg.src);
  `
 	if out, err := exec.Command(node, "-e", js).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+}
+
+func TestDashboardOperatorErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		status     int
+		body, want string
+		fallback   bool
+	}{
+		{"unauthorized", 401, "Access denied", "Войдите в аккаунт заново", false},
+		{"expired", 409, "Access expired", "Войдите в аккаунт заново", false},
+		{"forbidden", 403, "Access denied", "Оператор отказал в доступе", false},
+		{"servicepipe", 403, "<html>If you are not a bot</html>", "ServicePipe", false},
+		{"rate limit", 429, "Access restricted", "Слишком много запросов", false},
+		{"operator error", 500, "Application error", "HTTP 500", false},
+		{"plain text", 200, "Access denied", "Не удалось распознать ответ оператора", false},
+		{"legacy denied", 403, "Access denied", "Оператор отказал в доступе", true},
+		{"legacy plain text", 200, "Access denied", "Не удалось распознать ответ оператора", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var legacy atomic.Int32
+			store, _, mux := newV2TestEnv(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/rest/v3/subscriber-places" {
+					if tc.fallback {
+						http.NotFound(w, r)
+						return
+					}
+				} else {
+					legacy.Add(1)
+				}
+				if strings.HasPrefix(tc.body, "<html>") {
+					w.Header().Set("Content-Type", "text/html")
+				}
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.body+" private-upstream-data")
+			}))
+			if _, err := store.Add(config.Account{Login: 79110000000, Token: "test-token", Operator: 2, Enabled: true}); err != nil {
+				t.Fatal(err)
+			}
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+			html := rec.Body.String()
+			if rec.Code != 200 || strings.Count(html, tc.want) != 1 {
+				t.Errorf("want one %q, HTTP %d", tc.want, rec.Code)
+			}
+			if tc.status != 200 && !strings.Contains(html, fmt.Sprintf("HTTP %d", tc.status)) {
+				t.Error("missing operator status")
+			}
+			for _, bad := range []string{"invalid character", "unmarshal", "private-upstream-data", "test-token"} {
+				if strings.Contains(html, bad) {
+					t.Errorf("dashboard contains %q", bad)
+				}
+			}
+			if (!tc.fallback && legacy.Load() != 0) || (tc.fallback && legacy.Load() != 3) {
+				t.Errorf("legacy requests: %d", legacy.Load())
+			}
+		})
+	}
+}
+
+func TestGuestAccessPanel(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("requires Node.js")
+	}
+	page, err := templateFs.ReadFile("templates/home.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	section := func(start, end string) string {
+		_, part, ok := strings.Cut(string(page), start)
+		part, _, found := strings.Cut(part, end)
+		if !ok || !found {
+			t.Fatalf("missing guest script %s", start)
+		}
+		return start + part
+	}
+	script := section("async function readJsonSafe", "// --- ITU-T") + section("function guestMessage", "async function loadEventsPage") + `
+    const assert=require('node:assert/strict');
+    const url='https://example.test/guest?invite=abc&from=app';
+    const message='Действует 30 минут. '+url+' Обновите приложение.';
+    for(const html of [guestMessage('Дом',message),guestMessage('Дом',message,url)]){
+        assert.ok(html.includes('data-copy="'+escHtml(url)+'"'));
+        assert.ok(html.includes('data-copy="'+escHtml(message)+'"'));
+        assert.ok(html.includes('Действует 30 минут. Обновите приложение.'));
+        assert.ok(!html.includes('break-all'));
+    }
+    assert.ok(!guestMessage('Дом','<img onerror=alert(1)>').includes('<img'));
+    const els={};
+    const box={querySelector:s=>els[s]??(els[s]={style:{}}),querySelectorAll:()=>[]};
+    const form=box.querySelector('.js-pass-form');
+    let status=200,ttls=[1800],writes=0;
+    async function v2Fetch(path,opts){
+        if(opts) writes++;
+        return {ok:status===200,status,text:async()=>JSON.stringify({ttls,access_controls:[{id:2}],data:[]})};
+    }
+    (async()=>{
+        await loadTempPasses(box,'a','1');
+        assert.equal(form.hidden,false);
+        assert.match(els['.js-pass-ttl'].innerHTML,/30 мин/);
+        await createTempPass(box,'a','1');
+        assert.equal(writes,0);
+        for(const code of [404,500,200]){
+            status=code;ttls=[];
+            await loadTempPasses(box,'a','1');
+            assert.equal(form.hidden,true);
+            assert.match(els['.js-pass-list'].innerHTML,code===404?/не подключён/:code===500?/HTTP 500/:/нельзя выдать/);
+        }
+    })().catch(e=>{console.error(e);process.exitCode=1});
+    `
+	if out, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
 }

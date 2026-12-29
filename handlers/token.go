@@ -53,7 +53,7 @@ func (h *Handler) RefreshAccount(ctx context.Context, acc config.Account) (strin
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return "", "", fmt.Errorf("refresh status %d: %s", resp.StatusCode, string(body))
+		return "", "", fmt.Errorf("refresh status %d", resp.StatusCode)
 	}
 
 	var authResp ConfirmResponse

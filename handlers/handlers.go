@@ -345,6 +345,8 @@ func httpStatusForAccountErr(err error) int {
 	}
 }
 
+const maxResponseBodyBytes = 32 << 20 // 32 MiB
+
 // ReadResponseBody читает тело ответа с поддержкой gzip декомпрессии
 func ReadResponseBody(resp *http.Response) ([]byte, error) {
 	var reader io.Reader = resp.Body
@@ -361,5 +363,12 @@ func ReadResponseBody(resp *http.Response) ([]byte, error) {
 		reader = gzipReader
 	}
 
-	return io.ReadAll(reader)
+	body, err := io.ReadAll(io.LimitReader(reader, maxResponseBodyBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(body) > maxResponseBodyBytes {
+		return nil, fmt.Errorf("response body exceeds %d bytes", maxResponseBodyBytes)
+	}
+	return body, nil
 }

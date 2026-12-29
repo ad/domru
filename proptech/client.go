@@ -586,7 +586,15 @@ func (c *Client) executeAttempt(
 		return nil, "", buildOperatorResponseError(httpResp.StatusCode, method, endpoint, errBody)
 	}
 
-	tail, err := io.ReadAll(reader)
+	maxBodyBytes := int64(16 << 20) // 16 MiB for JSON/REST responses
+	if binary {
+		maxBodyBytes = 32 << 20 // 32 MiB for binary snapshots
+	}
+	remaining := maxBodyBytes - int64(len(prefix))
+	if remaining < 0 {
+		remaining = 0
+	}
+	tail, err := io.ReadAll(io.LimitReader(reader, remaining+1))
 	if err != nil {
 		if parentCtx.Err() != nil {
 			return nil, "", parentCtx.Err()
@@ -595,6 +603,9 @@ func (c *Client) executeAttempt(
 			return nil, "payload read error", err
 		}
 		return nil, "", err
+	}
+	if int64(len(prefix))+int64(len(tail)) > maxBodyBytes {
+		return nil, "", fmt.Errorf("proptech: response body exceeds %d bytes", maxBodyBytes)
 	}
 
 	fullBody := tail

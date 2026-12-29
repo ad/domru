@@ -28,10 +28,6 @@
   "ports_description": {
     "18000/tcp": "GUI http access"
   },
-  "options": {
-    "WEBSOCKET": false
-  },
-  "schema": {
-    "WEBSOCKET": "bool"
-  }
+  "options": {},
+  "schema": {}
 }

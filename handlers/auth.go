@@ -1775,7 +1775,7 @@ func (h *Handler) handleDeleteAccountForm(w http.ResponseWriter, r *http.Request
 		h.clearAccountOwnership(accountID)
 		h.onAccountMutated(r.Context(), accountID, true)
 	}
-	http.Redirect(w, r, r.Header.Get("X-Ingress-Path")+"/", http.StatusSeeOther)
+	http.Redirect(w, r, ingressPathFromRequest(r)+"/", http.StatusSeeOther)
 }
 
 func (h *Handler) handleEnableAccount(w http.ResponseWriter, r *http.Request) {
@@ -1788,7 +1788,7 @@ func (h *Handler) handleEnableAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	h.onAccountMutated(r.Context(), accountID, false)
 	if wantsRedirect(r) {
-		http.Redirect(w, r, r.Header.Get("X-Ingress-Path")+"/", http.StatusSeeOther)
+		http.Redirect(w, r, ingressPathFromRequest(r)+"/", http.StatusSeeOther)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -1806,7 +1806,7 @@ func (h *Handler) handleDisableAccount(w http.ResponseWriter, r *http.Request) {
 	h.clearAccountOwnership(accountID)
 	h.onAccountMutated(r.Context(), accountID, true)
 	if wantsRedirect(r) {
-		http.Redirect(w, r, r.Header.Get("X-Ingress-Path")+"/", http.StatusSeeOther)
+		http.Redirect(w, r, ingressPathFromRequest(r)+"/", http.StatusSeeOther)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -1820,7 +1820,7 @@ func (h *Handler) handleSetPrimaryAccount(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if wantsRedirect(r) {
-		http.Redirect(w, r, r.Header.Get("X-Ingress-Path")+"/", http.StatusSeeOther)
+		http.Redirect(w, r, ingressPathFromRequest(r)+"/", http.StatusSeeOther)
 		return
 	}
 	acc, _ := h.Store.Get(accountID)

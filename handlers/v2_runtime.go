@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	appVersion          = "0.5.0"
+	appVersion          = "0.5.1"
 	maxV2RequestBytes   = 1 << 20 // 1 MiB
 	defaultShutdownWait = 15 * time.Second
 )

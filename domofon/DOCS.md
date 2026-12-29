@@ -11,7 +11,7 @@ Web server and Home Assistant app (add-on) for **Дом.ру («Умный До�
    - Or the **Токен (Access Token)** tab if you already have a token.
 4. Authorized accounts and global runtime settings (`go2rtc`, notifications, optional API key) are persisted in `/share/domofon/account.json`.
 
-## Key Features in v0.5.0
+## Key Features in v0.5.1
 
 - **Real-time doorbell events (`domru_doorbell_call`):** Built-in FCM push listener automatically forwards incoming call and call-state events to Home Assistant Core via `homeassistant_api: true` (as well as SSE `/v2/events/stream`, WebSocket `/v2/ws`, and an optional signed webhook).
 - **Two-way voice calls (SIP):** Open the **Домофон** sidebar panel during a call to see the visitor, answer, talk via browser microphone, open the door (which also hangs up the panel), or hang up.

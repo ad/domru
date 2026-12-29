@@ -254,62 +254,6 @@ func (t *AuthTokens) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// Subscriber represents the subscriber object nested inside /rest/v3/subscriber-places.
-type Subscriber struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	AccountID string `json:"accountId,omitempty"`
-}
-
-// UnmarshalJSON parses Subscriber accepting integer or string for id and accountId.
-func (s *Subscriber) UnmarshalJSON(data []byte) error {
-	var raw map[string]json.RawMessage
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return err
-	}
-	if raw == nil {
-		return nil
-	}
-	id, err := parseOptionalFlexString(raw["id"])
-	if err != nil {
-		return err
-	}
-	name, err := parseOptionalFlexString(raw["name"])
-	if err != nil {
-		return err
-	}
-	accountID, err := parseOptionalFlexString(raw["accountId"])
-	if err != nil {
-		return err
-	}
-	*s = Subscriber{
-		ID:        id,
-		Name:      name,
-		AccountID: accountID,
-	}
-	return nil
-}
-
-// PlaceAddress holds the visible address of a place.
-type PlaceAddress struct {
-	VisibleAddress string `json:"visibleAddress,omitempty"`
-}
-
-// PlaceRef holds the core place fields returned by /rest/v3/subscriber-places.
-type PlaceRef struct {
-	ID         int64         `json:"id"`
-	OperatorID *int          `json:"operatorId,omitempty"`
-	Address    *PlaceAddress `json:"address,omitempty"`
-}
-
-// SubscriberPlace represents one item in /rest/v3/subscriber-places data[].
-type SubscriberPlace struct {
-	ID         int64       `json:"id"`
-	Place      *PlaceRef   `json:"place,omitempty"`
-	Subscriber *Subscriber `json:"subscriber,omitempty"`
-	Blocked    bool        `json:"blocked,omitempty"`
-}
-
 // LoginSubscriber summarizes the resolved subscriber and brand from /rest/v3/subscriber-places.
 type LoginSubscriber struct {
 	Subscriber Subscriber

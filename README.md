@@ -10,6 +10,16 @@
 
 **ad/domru** is inspired by [alexmorbo/domru](https://github.com/alexmorbo/domru), web server what allows you to control your domofon (with single- and multi-account support).
 
+## 🚀&nbsp; Home Assistant App (Add-on)
+
+This repository is a Home Assistant **App (Add-on)** repository (not a Marketplace / HACS integration).
+
+1. In Home Assistant OS, open **Settings → Apps → App Store** *(in older versions: **Settings → Add-ons → Add-on Store**)*.
+2. Click **⋮** (top-right menu) → **Repositories**.
+3. Add `https://github.com/ad/domru` and install **Domofon**.
+
+If you run Home Assistant Container / Core (without Supervisor), run `ghcr.io/ad/domru:latest` via Docker below.
+
 ## 🚀&nbsp; Installation and running
 
 ```shell

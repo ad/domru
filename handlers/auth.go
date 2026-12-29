@@ -46,6 +46,8 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /accounts/{id}/disable", h.handleDisableAccount)
 	mux.HandleFunc("POST /accounts/{id}/primary", h.handleSetPrimaryAccount)
 	mux.HandleFunc("POST /accounts/{id}/delete", h.handleDeleteAccountForm)
+
+	h.registerV2Routes(mux)
 }
 
 func (h *Handler) renderTemplate(w http.ResponseWriter, name string, data any) {
@@ -299,7 +301,7 @@ func (h *Handler) LoginSMSHandler(w http.ResponseWriter, r *http.Request) {
 		name = fmt.Sprintf("Account %d", loginNum)
 	}
 
-	_, err = h.Store.UpsertFromLogin(config.Account{
+	saved, err := h.Store.UpsertFromLogin(config.Account{
 		Name:         name,
 		ContractID:   sess.Selected.AccountID,
 		Login:        loginNum,
@@ -322,6 +324,7 @@ func (h *Handler) LoginSMSHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.deleteLoginSession(sessionID)
+	h.onAccountMutated(r.Context(), saved.ID, false)
 	http.Redirect(w, r, ingressPath+"/", http.StatusSeeOther)
 }
 
@@ -711,6 +714,7 @@ func (h *Handler) handleAddAccount(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, httpStatusForAccountErr(err), err.Error())
 		return
 	}
+	h.onAccountMutated(r.Context(), created.ID, false)
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(toAccountSummary(created, h.Store.PrimaryID())); err != nil {
@@ -782,6 +786,7 @@ func (h *Handler) handleUpdateAccount(w http.ResponseWriter, r *http.Request) {
 	if !updated.Enabled {
 		h.clearAccountOwnership(accountID)
 	}
+	h.onAccountMutated(r.Context(), accountID, !updated.Enabled)
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(toAccountSummary(updated, h.Store.PrimaryID())); err != nil {
@@ -800,6 +805,7 @@ func (h *Handler) handleDeleteAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.clearAccountOwnership(accountID)
+	h.onAccountMutated(r.Context(), accountID, true)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -811,6 +817,7 @@ func (h *Handler) handleDeleteAccountForm(w http.ResponseWriter, r *http.Request
 		}
 	} else {
 		h.clearAccountOwnership(accountID)
+		h.onAccountMutated(r.Context(), accountID, true)
 	}
 	http.Redirect(w, r, r.Header.Get("X-Ingress-Path")+"/", http.StatusSeeOther)
 }
@@ -823,6 +830,7 @@ func (h *Handler) handleEnableAccount(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, httpStatusForAccountErr(err), err.Error())
 		return
 	}
+	h.onAccountMutated(r.Context(), accountID, false)
 	if wantsRedirect(r) {
 		http.Redirect(w, r, r.Header.Get("X-Ingress-Path")+"/", http.StatusSeeOther)
 		return
@@ -840,6 +848,7 @@ func (h *Handler) handleDisableAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.clearAccountOwnership(accountID)
+	h.onAccountMutated(r.Context(), accountID, true)
 	if wantsRedirect(r) {
 		http.Redirect(w, r, r.Header.Get("X-Ingress-Path")+"/", http.StatusSeeOther)
 		return

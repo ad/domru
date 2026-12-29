@@ -1152,7 +1152,12 @@ func TestV2Go2RTCStatusAndSync(t *testing.T) {
 	}))
 	defer go2rtcSrv.Close()
 
+	var failedPath atomic.Value
 	upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if failedPath.Load() == r.URL.Path {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
 		switch r.URL.Path {
 		case "/rest/v3/subscriber-places":
 			_, _ = w.Write([]byte(`{"data":[{"id":1,"place":{"id":1001,"operatorId":2}}]}`))
@@ -1201,6 +1206,19 @@ func TestV2Go2RTCStatusAndSync(t *testing.T) {
 	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v2/go2rtc/sync", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("POST /v2/go2rtc/sync failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	for _, path := range []string{"/rest/v3/subscriber-places", "/rest/v1/places/1001/accesscontrols"} {
+		failedPath.Store(path)
+		rec = httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v2/go2rtc/sync", nil))
+		if path == "/rest/v3/subscriber-places" && rec.Code != http.StatusBadGateway {
+			t.Fatalf("missing discovery failure: %d", rec.Code)
+		}
+		status := h.StreamManager().Status(t.Context())
+		if len(status.Cameras) != 1 || !status.Cameras[0].Eligible || status.Cameras[0].CameraID != "cam-g2" {
+			t.Fatalf("lost camera after failure of %s: %+v", path, status.Cameras)
+		}
 	}
 
 	// GET /v2/go2rtc/status must never expose operator source URLs or go2rtc password.
@@ -2060,5 +2078,44 @@ func TestV2LifecycleAccountReconcileAndShutdown(t *testing.T) {
 	defer cancel()
 	if err := h.Shutdown(shutdownCtx); err != nil {
 		t.Fatalf("Shutdown failed: %v", err)
+	}
+}
+
+func TestServerTimeoutsAndListenFailure(t *testing.T) {
+	srv := newHTTPServer(18000, http.NotFoundHandler())
+	if srv.ReadTimeout <= 0 || srv.WriteTimeout <= 0 {
+		t.Fatal("missing HTTP deadlines")
+	}
+	ln, err := net.Listen("tcp", ":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	store := config.NewStore(filepath.Join(t.TempDir(), "account.json"))
+	store.SetPort(ln.Addr().(*net.TCPAddr).Port)
+	if err := run(store); err == nil {
+		t.Fatal("listen failure reported as success")
+	}
+}
+
+func TestSettingsURLCredentials(t *testing.T) {
+	store, _, mux := newV2TestEnv(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, `{"data":[]}`) }))
+	if _, err := store.Add(config.Account{Name: "Test", Login: 79110000000, Token: "tok", Enabled: true, Operator: 2}); err != nil {
+		t.Fatal(err)
+	}
+	const full = "http://user:private-pass@example.org/path"
+	const public = "http://example.org/path"
+	for _, tc := range []struct{ method, path, value string }{
+		{"PUT", "/v2/settings", full}, {"GET", "/v2/settings", ""}, {"GET", "/", ""}, {"PUT", "/v2/settings", public},
+	} {
+		rec := httptest.NewRecorder()
+		body := fmt.Sprintf(`{"go2rtc":{"base_url":%q},"notifications":{"webhook_url":%q}}`, tc.value, tc.value)
+		mux.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path, strings.NewReader(body)))
+		if rec.Code != 200 || strings.Contains(rec.Body.String(), "private-pass") || strings.Count(rec.Body.String(), public) < 2 {
+			t.Fatalf("%s %s: unsafe or missing URL, status %d", tc.method, tc.path, rec.Code)
+		}
+		if s := store.Settings(); s.Go2RTC.BaseURL != full || s.Notifications.WebhookURL != full {
+			t.Fatal("form submission lost credentials")
+		}
 	}
 }

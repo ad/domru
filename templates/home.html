@@ -35,7 +35,7 @@
 
         .topbar { background: var(--surface); border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 20; }
         .topbar-inner { max-width: 1120px; margin: 0 auto; padding: 12px 16px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
-        .brand-wrap { display: flex; align-items: center; gap: 10px; }
+        .brand-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
         .brand-title { margin: 0; font-size: 18px; font-weight: 700; }
         .topbar-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 
@@ -65,7 +65,7 @@
         .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 7px 12px; font-size: 13px; font-weight: 600; border: 1px solid transparent; border-radius: 7px; background: var(--primary); color: #fff; cursor: pointer; text-decoration: none; }
         .btn:hover { background: var(--primary-hover); }
         .btn:disabled { opacity: 0.55; cursor: not-allowed; }
-        .btn-sm { padding: 5px 10px; font-size: 12px; }
+        .btn-sm { white-space: nowrap; padding: 5px 10px; font-size: 12px; }
         .btn-secondary { background: var(--surface); color: var(--text); border-color: var(--border); }
         .btn-secondary:hover { background: var(--muted-bg); }
         .btn-success { background: var(--success); color: #fff; }
@@ -106,7 +106,7 @@
         .video-player { width: 100%; max-width: 480px; border-radius: 6px; background: #000; margin-top: 8px; display: block; }
 
         .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
-        .field label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
+        .field label:not(.check-row) { display: block; min-height: 22px; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
         .field input[type="text"], .field input[type="password"], .field input[type="url"], .field input[type="datetime-local"], .field select {
             width: 100%; padding: 8px 10px; font-size: 13px; border: 1px solid var(--border); border-radius: 6px; background: #fff; color: var(--text);
         }
@@ -141,6 +141,25 @@
         .events-table td { font-size: 13px; }
         .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
         .muted { color: var(--muted); font-size: 12px; }
+        .account-details { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 4px; }
+        .account-details span { min-width: 0; }
+        .accounts-table td { height: 68px; }
+        .check-row input { flex-shrink: 0; margin: 0; }
+        .section-card, .call-card { overflow-wrap: anywhere; }
+        .js-archive-dt { min-width: 0; max-width: 100%; }
+        @media (max-width: 640px) {
+            #wrapper, .section-card, .place-card, .call-card { padding: 12px; }
+            .accounts-table, .accounts-table tbody, .accounts-table td { display: block; }
+            .accounts-table thead { display: none; }
+            .accounts-table tr { display: grid; gap: 8px; }
+            .accounts-table tr + tr { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 12px; }
+            .accounts-table td { height: auto; padding: 0; border: 0; min-width: 0; }
+            .account-details code { font-size: 11px; }
+            .grid-2, .ac-grid, .cam-grid, .form-grid, .call-body { grid-template-columns: minmax(0, 1fr); }
+            .call-btn-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            .call-btn-grid .btn { padding: 8px 4px; }
+            .api-key-bar input { min-width: 0; width: 100%; }
+        }
     </style>
 </head>
 <body>
@@ -208,10 +227,9 @@
         <section class="section-card">
             <div class="section-header">
                 <h2>Аккаунты</h2>
-                <a class="btn btn-sm" href="{{ .HassioIngress }}/login">+ Добавить аккаунт</a>
             </div>
             <div class="table-wrap">
-                <table>
+                <table class="accounts-table">
                     <thead>
                         <tr>
                             <th>Аккаунт</th>
@@ -226,7 +244,7 @@
                                 <strong>{{ .Name }}</strong>
                                 {{ if .Primary }}<span class="badge badge-primary">Основной</span>{{ end }}
                                 {{ if .Enabled }}<span class="badge badge-active">Активен</span>{{ else }}<span class="badge badge-disabled">Отключён</span>{{ end }}
-                                <div class="muted">+{{ .Login }} · ID: <code>{{ .ID }}</code></div>
+                                <div class="muted account-details">+{{ .Login }} <span>ID: <code>{{ .ID }}</code></span></div>
                             </td>
                             <td>
                                 <span class="badge badge-info">{{ .BrandLabel }}</span>
@@ -577,7 +595,7 @@ camera:
                     </div>
                     <div class="field">
                         <label for="set-go2rtc-pass">Пароль Basic Auth {{ if .Settings.Go2RTC.PasswordSet }}<span class="badge badge-active">задан</span>{{ end }}</label>
-                        <input id="set-go2rtc-pass" type="password" value="" placeholder="Оставьте пустым, чтобы не менять" autocomplete="new-password">
+                        <input id="set-go2rtc-pass" type="password" value="" placeholder="Без изменений" autocomplete="new-password">
                     </div>
                 </div>
                 <div class="actions-inline" style="margin-top: 6px;">
@@ -588,7 +606,7 @@ camera:
                 <div class="sub-title">Уведомления и Webhook</div>
                 <label class="check-row">
                     <input type="checkbox" id="set-ha-events" {{ if .Settings.Notifications.HAEventsEnabled }}checked{{ end }}>
-                    Отправлять события <code>domru_doorbell_call</code> в Home Assistant Supervisor API
+                    <span>Отправлять события <code>domru_doorbell_call</code> в Home Assistant Supervisor API</span>
                 </label>
                 <div class="form-grid" style="margin-top: 8px;">
                     <div class="field">
@@ -597,7 +615,7 @@ camera:
                     </div>
                     <div class="field">
                         <label for="set-webhook-secret">Webhook HMAC Secret {{ if .Settings.Notifications.WebhookSecretSet }}<span class="badge badge-active">задан</span>{{ end }}</label>
-                        <input id="set-webhook-secret" type="password" value="" placeholder="Оставьте пустым, чтобы не менять" autocomplete="new-password">
+                        <input id="set-webhook-secret" type="password" value="" placeholder="Без изменений" autocomplete="new-password">
                     </div>
                 </div>
 
@@ -1117,8 +1135,9 @@ camera:
                 callStagePh.style.display = 'none';
                 return;
             }
+            const snapshotState = callState;
             v2Fetch(snapPath).then(r => r.ok ? r.blob() : null).then(blob => {
-                if (!blob) return;
+                if (!blob || callState !== snapshotState) return;
                 const old = callSnapImg.dataset.objUrl;
                 const u = URL.createObjectURL(blob);
                 callSnapImg.src = u;
@@ -1138,6 +1157,15 @@ camera:
             const prevPhase = callState.phase || 'idle';
             const prevCallId = callState.call_id || '';
             const phase = next.phase || (next.event_type === 'ring' ? 'ringing' : next.event_type) || 'idle';
+            if (phase === 'ringing' || phase === 'idle' || (next.call_id && next.call_id !== prevCallId)) {
+                stopCallTimers();
+                callState = {};
+                callSnapImg.removeAttribute('src');
+                if (callSnapImg.dataset.objUrl) {
+                    URL.revokeObjectURL(callSnapImg.dataset.objUrl);
+                    delete callSnapImg.dataset.objUrl;
+                }
+            }
             callState = Object.assign({}, callState, next, { phase: phase });
 
             if (phase === 'idle') {

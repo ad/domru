@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/ad/domru/config"
 	"github.com/ad/domru/proptech"
 )
@@ -27,6 +29,8 @@ const (
 	DefaultFCMRegBaseURL         = "https://fcmregistrations.googleapis.com/v1"
 	DefaultFCMSendEndpointPrefix = "https://fcm.googleapis.com/fcm/send/"
 
+	// Public Chrome sender key from firebase-messaging 0.4.5.
+	gcmServerKey            = "BDOU99-h67HcA6JeFXHbSNMu7e2yNNu3RzoMj8TM4W88jITfq7ZmPvIM1Iv-4_l2LxQcYwhqby2xGpWwzjfAnG4"
 	defaultChromeAppPackage = "org.chromium.linux"
 	maxRegResponseBytes     = 1 << 20 // 1 MiB
 )
@@ -354,10 +358,10 @@ func (r *Registrar) Checkin(ctx context.Context, existingAndroidID, existingSecu
 // GCMRegister performs step 2: POST form to c2dm/register3 with AidLogin header.
 func (r *Registrar) GCMRegister(ctx context.Context, brand proptech.AppBrand, androidID, securityToken uint64) (string, error) {
 	form := url.Values{}
-	form.Set("X-subtype", brand.FCMAppID)
+	form.Set("X-subtype", "wp:"+brand.FCMBundleID+"#"+uuid.NewString())
 	form.Set("app", defaultChromeAppPackage)
 	form.Set("device", strconv.FormatUint(androidID, 10))
-	form.Set("sender", brand.FCMSenderID)
+	form.Set("sender", gcmServerKey)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.gcmRegisterURL(), strings.NewReader(form.Encode()))
 	if err != nil {
@@ -405,7 +409,7 @@ func (r *Registrar) CreateInstallation(ctx context.Context, brand proptech.AppBr
 		FID:         genFID,
 		AppID:       brand.FCMAppID,
 		AuthVersion: "FIS_v2",
-		SDKVersion:  "w:0.6.4",
+		SDKVersion:  "w:0.6.6",
 	}
 	bodyBytes, err := json.Marshal(payload)
 	if err != nil {
@@ -420,6 +424,7 @@ func (r *Registrar) CreateInstallation(ctx context.Context, brand proptech.AppBr
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("x-goog-api-key", brand.FCMAPIKey)
+	req.Header.Set("x-firebase-client", base64.StdEncoding.EncodeToString([]byte(`{"heartbeats": [], "version": 2}`)))
 
 	resp, err := r.httpClient().Do(req)
 	if err != nil {
@@ -457,14 +462,15 @@ func (r *Registrar) CreateInstallation(ctx context.Context, brand proptech.AppBr
 func (r *Registrar) RegisterFCM(ctx context.Context, brand proptech.AppBrand, gcmToken, authToken string, pubKey, authSecret []byte) (string, error) {
 	payload := struct {
 		Web struct {
-			Endpoint string `json:"endpoint"`
-			Auth     string `json:"auth"`
-			P256DH   string `json:"p256dh"`
+			ApplicationPubKey *string `json:"applicationPubKey"`
+			Endpoint          string  `json:"endpoint"`
+			Auth              string  `json:"auth"`
+			P256DH            string  `json:"p256dh"`
 		} `json:"web"`
 	}{}
 	payload.Web.Endpoint = r.fcmSendPrefix() + gcmToken
-	payload.Web.Auth = base64.RawURLEncoding.EncodeToString(authSecret)
-	payload.Web.P256DH = base64.RawURLEncoding.EncodeToString(pubKey)
+	payload.Web.Auth = base64.URLEncoding.EncodeToString(authSecret)
+	payload.Web.P256DH = base64.URLEncoding.EncodeToString(pubKey)
 
 	bodyBytes, err := json.Marshal(payload)
 	if err != nil {
@@ -507,7 +513,7 @@ func (r *Registrar) RegisterFCM(ctx context.Context, brand proptech.AppBrand, gc
 	return parsed.Token, nil
 }
 
-// generateFID generates a 22-character base64url Firebase Installation ID
+// generateFID generates a base64 Firebase Installation ID
 // (17 random bytes with top 4 bits fixed to 0b0111, per Firebase FIS spec).
 func generateFID() (string, error) {
 	var raw [17]byte
@@ -515,9 +521,5 @@ func generateFID() (string, error) {
 		return "", err
 	}
 	raw[0] = 0x70 | (raw[0] & 0x0f)
-	encoded := base64.RawURLEncoding.EncodeToString(raw[:])
-	if len(encoded) > 22 {
-		encoded = encoded[:22]
-	}
-	return encoded, nil
+	return base64.StdEncoding.EncodeToString(raw[:]), nil
 }

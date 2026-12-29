@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ad/domru/go2rtc"
 	"github.com/ad/domru/media"
@@ -264,6 +265,8 @@ func (h *Handler) v2EventDownloadHandler(w http.ResponseWriter, r *http.Request)
 			return h.ProptechClient().QueryEventDownload(ctx, creds, placeID, eventID)
 		})
 	}
+	// Clip preparation and transfer can exceed the default HTTP write timeout.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(media.DefaultPrepareBudget + media.DefaultUpstreamTimeout + time.Minute))
 	h.ClipProxy().ServeClip(w, r, acc.ID, eventID, mint)
 }
 

@@ -22,7 +22,8 @@ const (
 	DefaultMTalkAddr         = "mtalk.google.com:5228"
 	DefaultAbortAfterErrors  = 3
 	DefaultWatchdogInterval  = 2 * time.Minute
-	DefaultHeartbeatInterval = 5 * time.Minute
+	DefaultHeartbeatInterval = 20 * time.Second
+	heartbeatAckTimeout      = 5 * time.Second
 	DefaultReconnectDelay    = 1 * time.Second
 	DefaultDialTimeout       = 10 * time.Second
 	maxPersistentIDHistory   = 100
@@ -631,6 +632,7 @@ type mtalkSession struct {
 
 	streamMu      sync.Mutex
 	lastStreamID  int32
+	lastMessage   time.Time
 	persistentIDs []string
 }
 
@@ -740,7 +742,7 @@ func (s *mtalkSession) dialAndLogin(ctx context.Context) (net.Conn, error) {
 	androidStr := strconv.FormatUint(s.creds.AndroidID, 10)
 	secStr := strconv.FormatUint(s.creds.SecurityToken, 10)
 	loginReq := LoginRequest{
-		ID:                   "chrome-" + DefaultChromeVersion,
+		ID:                   DefaultChromeVersion,
 		Domain:               MCSDomain,
 		User:                 androidStr,
 		Resource:             androidStr,
@@ -749,6 +751,7 @@ func (s *mtalkSession) dialAndLogin(ctx context.Context) (net.Conn, error) {
 		Setting:              []MCSSetting{{Name: "new_vc", Value: "1"}},
 		ReceivedPersistentID: s.snapshotPersistentIDs(),
 		AdaptiveHeartbeat:    false,
+		NetworkType:          1,
 		UseRMQ2:              true,
 		AuthService:          MCSAuthServiceAndroidID,
 	}
@@ -784,6 +787,12 @@ func (s *mtalkSession) dialAndLogin(ctx context.Context) (net.Conn, error) {
 		_ = conn.Close()
 		return nil, fmt.Errorf("login rejected: code=%d", loginResp.Error.Code)
 	}
+
+	s.streamMu.Lock()
+	s.persistentIDs = nil
+	s.lastStreamID = 1 // LoginResponse counts as the first inbound message.
+	s.lastMessage = time.Now()
+	s.streamMu.Unlock()
 
 	// Clear handshake deadline for long-lived push socket.
 	_ = conn.SetDeadline(time.Time{})
@@ -829,20 +838,19 @@ func (s *mtalkSession) readLoop() {
 			continue
 		}
 
+		s.streamMu.Lock()
+		s.lastStreamID++
+		lastID := s.lastStreamID
+		s.lastMessage = time.Now()
+		s.streamMu.Unlock()
 		switch tag {
 		case MCSTagHeartbeatPing:
-			var ping HeartbeatPing
-			_ = ping.Unmarshal(payload)
 			sequentialErrors = 0
-			lastID := s.advanceStreamID(ping.StreamID)
 			ack := HeartbeatAck{LastStreamIDReceived: lastID}
 			_ = s.writeFrame(conn, MCSTagHeartbeatAck, ack.Marshal())
 
 		case MCSTagHeartbeatAck:
-			var ack HeartbeatAck
-			_ = ack.Unmarshal(payload)
 			sequentialErrors = 0
-			s.advanceStreamID(ack.StreamID)
 
 		case MCSTagDataMessageStanza:
 			var stanza DataMessageStanza
@@ -873,7 +881,7 @@ func (s *mtalkSession) readLoop() {
 			s.terminate()
 			return
 
-		case MCSTagIqStanza, MCSTagSelectiveAck, MCSTagStreamAck:
+		case MCSTagIqStanza:
 			// Recognized MCS control frames; keep stream alive.
 			sequentialErrors = 0
 
@@ -961,57 +969,65 @@ func (s *mtalkSession) handleDataStanza(conn net.Conn, stanza *DataMessageStanza
 
 	// Acknowledge receipt only after successful decryption so failed payloads
 	// are not silently dropped without visibility.
-	lastID := s.advanceStreamID(stanza.StreamID)
 	if stanza.PersistentID != "" {
 		s.recordPersistentID(stanza.PersistentID)
 	}
-	if stanza.ImmediateAck {
-		_ = s.writeFrame(conn, MCSTagStreamAck, nil)
-	} else if lastID > 0 {
-		ack := HeartbeatAck{LastStreamIDReceived: lastID}
-		_ = s.writeFrame(conn, MCSTagHeartbeatAck, ack.Marshal())
-	}
-
 	if ev, ok := ParseNotification(s.listener.cfg.AccountID, rawJSON, appData); ok {
 		s.listener.dispatchEvent(*ev)
 	}
-	return nil
+	return s.writeFrame(conn, MCSTagIqStanza, selectiveAckIQ(stanza.PersistentID))
 }
 
 func (s *mtalkSession) heartbeatLoop() {
 	defer s.wg.Done()
-	ticker := time.NewTicker(s.listener.cfg.HeartbeatInterval)
-	defer ticker.Stop()
+	interval := s.listener.cfg.HeartbeatInterval
+	timer := time.NewTimer(interval)
+	defer timer.Stop()
 	for {
 		select {
 		case <-s.done:
 			return
-		case <-ticker.C:
-			conn := s.currentConn()
-			if conn == nil {
-				return
-			}
-			s.streamMu.Lock()
-			lastID := s.lastStreamID
-			s.streamMu.Unlock()
-			ping := HeartbeatPing{LastStreamIDReceived: lastID}
-			if err := s.writeFrame(conn, MCSTagHeartbeatPing, ping.Marshal()); err != nil {
-				// Close conn so readLoop observes the failure immediately.
-				_ = conn.Close()
-			}
+		case <-timer.C:
 		}
+		conn := s.currentConn()
+		if conn == nil {
+			timer.Reset(interval)
+			continue
+		}
+		s.streamMu.Lock()
+		lastID, lastMessage := s.lastStreamID, s.lastMessage
+		s.streamMu.Unlock()
+		if remaining := interval - time.Since(lastMessage); remaining > 0 {
+			timer.Reset(remaining)
+			continue
+		}
+		// A silent socket must reconnect even when writing the ping succeeds.
+		deadline := time.Now().Add(heartbeatAckTimeout)
+		_ = conn.SetWriteDeadline(deadline)
+		ping := HeartbeatPing{LastStreamIDReceived: lastID}
+		err := s.writeFrame(conn, MCSTagHeartbeatPing, ping.Marshal())
+		_ = conn.SetWriteDeadline(time.Time{})
+		if err != nil {
+			_ = conn.Close()
+			timer.Reset(interval)
+			continue
+		}
+		timer.Reset(time.Until(deadline))
+		select {
+		case <-s.done:
+			return
+		case <-timer.C:
+		}
+		s.streamMu.Lock()
+		latest := s.lastMessage
+		s.streamMu.Unlock()
+		if latest.Equal(lastMessage) {
+			_ = conn.Close()
+			timer.Reset(interval)
+			continue
+		}
+		timer.Reset(interval - time.Since(latest))
 	}
-}
-
-func (s *mtalkSession) advanceStreamID(incoming int32) int32 {
-	s.streamMu.Lock()
-	defer s.streamMu.Unlock()
-	if incoming > 0 {
-		s.lastStreamID = incoming
-	} else {
-		s.lastStreamID++
-	}
-	return s.lastStreamID
 }
 
 func (s *mtalkSession) recordPersistentID(pid string) {

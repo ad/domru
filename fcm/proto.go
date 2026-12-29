@@ -12,15 +12,14 @@ import (
 const (
 	MCSVersion byte = 41
 
-	MCSTagHeartbeatPing     byte = 0
-	MCSTagHeartbeatAck      byte = 1
-	MCSTagLoginRequest      byte = 2
-	MCSTagLoginResponse     byte = 3
-	MCSTagClose             byte = 4
-	MCSTagIqStanza          byte = 7
-	MCSTagDataMessageStanza byte = 8
-	MCSTagSelectiveAck      byte = 12
-	MCSTagStreamAck         byte = 13
+	MCSTagHeartbeatPing      byte = 0
+	MCSTagHeartbeatAck       byte = 1
+	MCSTagLoginRequest       byte = 2
+	MCSTagLoginResponse      byte = 3
+	MCSTagClose              byte = 4
+	MCSTagIqStanza           byte = 7
+	MCSTagDataMessageStanza  byte = 8
+	mcsSelectiveAckExtension      = 12
 
 	// MaxMCSFrameSize bounds incoming MCS protobuf frames to prevent OOM on corrupt streams.
 	MaxMCSFrameSize = 4 << 20 // 4 MiB
@@ -29,7 +28,7 @@ const (
 	DeviceTypeChromeBrowser int32 = 3
 	ChromePlatformLinux     int32 = 3
 	ChromeChannelStable     int32 = 1
-	DefaultChromeVersion          = "63.0.3234.0"
+	DefaultChromeVersion          = "94.0.4606.51"
 
 	// LoginRequest AuthService constant for ANDROID_ID.
 	MCSAuthServiceAndroidID int32 = 2
@@ -158,7 +157,7 @@ func skipField(b []byte, wireType byte) (int, error) {
 
 // --- Android Checkin protobuf messages ------------------------------------- //
 
-// ChromeBuildProto is nested inside AndroidCheckinProto (field 7).
+// ChromeBuildProto is nested inside AndroidCheckinProto (field 13).
 type ChromeBuildProto struct {
 	Platform      int32  // field 1
 	ChromeVersion string // field 2
@@ -221,17 +220,17 @@ func (m *ChromeBuildProto) Unmarshal(b []byte) error {
 
 // AndroidCheckinProto is nested inside AndroidCheckinRequest (field 4).
 type AndroidCheckinProto struct {
-	ChromeBuild *ChromeBuildProto // field 7
+	ChromeBuild *ChromeBuildProto // field 13
 	Type        int32             // field 12 (DEVICE_CHROME_BROWSER = 3)
 }
 
 func (m AndroidCheckinProto) Marshal() []byte {
 	var out []byte
-	if m.ChromeBuild != nil {
-		out = appendBytesField(out, 7, m.ChromeBuild.Marshal())
-	}
 	if m.Type != 0 {
 		out = appendVarintField(out, 12, uint64(m.Type))
+	}
+	if m.ChromeBuild != nil {
+		out = appendBytesField(out, 13, m.ChromeBuild.Marshal())
 	}
 	return out
 }
@@ -244,7 +243,7 @@ func (m *AndroidCheckinProto) Unmarshal(b []byte) error {
 		}
 		b = b[n:]
 		switch {
-		case fn == 7 && wt == wireBytes:
+		case fn == 13 && wt == wireBytes:
 			raw, k, err := consumeBytes(b)
 			if err != nil {
 				return err
@@ -297,7 +296,7 @@ func (m AndroidCheckinRequest) Marshal() []byte {
 	if m.Fragment != 0 {
 		out = appendVarintField(out, 20, uint64(m.Fragment))
 	}
-	return out
+	return appendVarintField(out, 22, 0) // user_serial_number
 }
 
 func (m *AndroidCheckinRequest) Unmarshal(b []byte) error {
@@ -752,9 +751,12 @@ func (m LoginRequest) Marshal() []byte {
 	for _, pid := range m.ReceivedPersistentID {
 		out = appendStringField(out, 10, pid)
 	}
-	if m.AdaptiveHeartbeat {
-		out = appendBoolField(out, 12, true)
-	}
+	out = appendBoolField(out, 12, m.AdaptiveHeartbeat)
+	// firebase-messaging requests a server heartbeat every ten seconds.
+	heartbeat := appendStringField(nil, 1, "")
+	heartbeat = appendBoolField(heartbeat, 2, true)
+	heartbeat = appendVarintField(heartbeat, 3, 10000)
+	out = appendBytesField(out, 13, heartbeat)
 	if m.UseRMQ2 {
 		out = appendBoolField(out, 14, true)
 	}
@@ -1216,6 +1218,16 @@ func (m *DataMessageStanza) Unmarshal(b []byte) error {
 
 // --- MCS wire framing helpers ---------------------------------------------- //
 
+// selectiveAckIQ wraps a SelectiveAck in the extension of an IQ SET stanza.
+func selectiveAckIQ(persistentID string) []byte {
+	ack := appendStringField(nil, 1, persistentID)
+	extension := appendVarintField(nil, 1, mcsSelectiveAckExtension)
+	extension = appendBytesField(extension, 2, ack)
+	iq := appendVarintField(nil, 2, 1) // SET
+	iq = appendStringField(iq, 3, "")
+	return appendBytesField(iq, 7, extension)
+}
+
 // WriteMCSVersion writes the single-byte MCS version prefix (41).
 func WriteMCSVersion(w io.Writer) error {
 	_, err := w.Write([]byte{MCSVersion})
@@ -1228,7 +1240,7 @@ func ReadMCSVersion(r io.Reader) error {
 	if _, err := io.ReadFull(r, buf[:]); err != nil {
 		return err
 	}
-	if buf[0] != MCSVersion {
+	if buf[0] < MCSVersion && buf[0] != 38 {
 		return fmt.Errorf("%w: got %d", ErrInvalidVersion, buf[0])
 	}
 	return nil

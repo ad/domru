@@ -544,6 +544,11 @@ func (m *StreamManager) UpdateConfig(ctx context.Context, settings config.Go2RTC
 // SyncCameras updates the managed camera catalog, cleans up removed or newly
 // ineligible cameras, and schedules eligible cameras when keep_warm is active.
 func (m *StreamManager) SyncCameras(ctx context.Context, targets []CameraTarget) error {
+	return m.SyncCameraDiscovery(ctx, targets, nil)
+}
+
+// SyncCameraDiscovery retains missing cameras for accounts whose discovery failed.
+func (m *StreamManager) SyncCameraDiscovery(ctx context.Context, targets []CameraTarget, incomplete map[string]bool) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -557,8 +562,12 @@ func (m *StreamManager) SyncCameras(ctx context.Context, targets []CameraTarget)
 	}
 
 	m.mu.Lock()
-	for cid := range m.targets {
+	for cid, old := range m.targets {
 		if _, exists := nextTargets[cid]; !exists {
+			if incomplete[old.AccountID] {
+				nextTargets[cid] = old
+				continue
+			}
 			m.cancelDueLocked(cid)
 			if st, ok := m.states[cid]; ok {
 				st.eligible = false

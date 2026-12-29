@@ -167,7 +167,7 @@ type Store struct {
 func InitStore() *Store {
 	store, err := InitStoreFromArgs(os.Args[1:])
 	if err != nil {
-		log.Printf("config init warning: %v", err)
+		log.Fatalf("config init: %v", err)
 	}
 	return store
 }
@@ -227,8 +227,7 @@ func InitStoreFromArgs(args []string) (*Store, error) {
 
 	store, migrated, err := LoadStore(flagConfig)
 	if err != nil {
-		log.Printf("error loading config %s: %v; starting with empty store", flagConfig, err)
-		store = NewStore(flagConfig)
+		return nil, fmt.Errorf("load config %s: %w", flagConfig, err)
 	}
 
 	// Apply port override from env or flag (flag wins over env, env wins over file).
@@ -430,8 +429,7 @@ func LoadStore(path string) (*Store, bool, error) {
 
 	_, hasAccounts := raw["accounts"]
 	_, hasSettings := raw["settings"]
-	_, hasVersion := raw["version"]
-	if hasAccounts || hasSettings || hasVersion {
+	if hasAccounts || hasSettings {
 		if err := store.loadV2(trimmed, raw["accounts"]); err != nil {
 			return store, false, err
 		}

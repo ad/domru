@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os/exec"
 	"regexp"
 	"strings"
 	"sync/atomic"
@@ -719,5 +720,36 @@ func TestUIHome_DoesNotPanicOnEmptyPlacesOrCameras(t *testing.T) {
 	}
 	if strings.Contains(rec.Body.String(), "tok-empty") {
 		t.Fatalf("leaked token on empty dashboard")
+	}
+}
+
+func TestCallSnapshotDoesNotReusePreviousCamera(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("requires Node.js")
+	}
+	page, err := templateFs.ReadFile("templates/home.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, script, ok := strings.Cut(string(page), "let callState =")
+	script, _, end := strings.Cut(script, "btnAnswer.addEventListener")
+	if !ok || !end {
+		t.Fatal("missing call state script")
+	}
+	js := `
+ const el={classList:{toggle(){},remove(){}},style:{},dataset:{},removeAttribute(k){delete this[k]}};
+ const callCard=el,callSnapImg=el,callStagePh=el,callGateEl=el,callMetaEl=el,callPhaseBadge=el,callGo2rtcInfo=el,callAudioNotice=el,callErrorNotice=el;
+ const btnAnswer={},btnHangup={},btnMute={},btnMic={},btnOpen={},micUplink={stop(){}},downlinkPlayer={stop(){}};
+ const getClientApiKey=()=>'',apiUrl=p=>p,setInterval=()=>1,clearInterval=()=>{};
+ let callState =` + script + `
+ applyCallState({event_type:'ring',call_id:'1',place_id:'10',access_control_id:'15',camera_id:'100'});
+ if(!callSnapImg.src.startsWith('/v2/cameras/100/')) throw Error(callSnapImg.src);
+ applyCallState({event_type:'ended',call_id:'1'});
+ applyCallState({event_type:'ring',call_id:'2',place_id:'10',access_control_id:'16'});
+ if(!callSnapImg.src.startsWith('/v2/places/10/accesscontrols/16/snapshot')) throw Error(callSnapImg.src);
+ `
+	if out, err := exec.Command(node, "-e", js).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
 	}
 }

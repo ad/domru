@@ -716,3 +716,29 @@ func TestStore_ConcurrentSettingsAndCredentials(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestStartupPreservesAccounts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "account.json")
+	t.Setenv("DOMRU_PORT", "18000")
+	t.Setenv("DOMRU_API_KEY", "test")
+	for _, data := range []string{`{"accounts":[{"token":"saved"}`, `{"version":"1.0","login":1234567890,"token":"saved"}`} {
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := InitStoreFromArgs([]string{"-config", path})
+		if !json.Valid([]byte(data)) {
+			after, readErr := os.ReadFile(path)
+			if err == nil || readErr != nil || string(after) != data {
+				t.Error("invalid config must stop initialization without writing")
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		store, _, err := LoadStore(path)
+		if err != nil || len(store.List()) != 1 || store.List()[0].Token != "saved" {
+			t.Fatal("lost legacy account on restart")
+		}
+	}
+}

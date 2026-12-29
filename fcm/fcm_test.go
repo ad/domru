@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,7 +20,10 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/ad/domru/config"
 	"github.com/ad/domru/proptech"
@@ -210,6 +214,11 @@ func TestProtobufRoundTrips(t *testing.T) {
 			t.Fatalf("read frame 2: tag=%d len=%d err=%v", tag, len(body), err)
 		}
 
+		for _, v := range []byte{38, 41, 42} {
+			if err := ReadMCSVersion(bytes.NewReader([]byte{v})); err != nil {
+				t.Errorf("version %d: %v", v, err)
+			}
+		}
 		// Invalid version error
 		if err := ReadMCSVersion(bytes.NewReader([]byte{40})); !errors.Is(err, ErrInvalidVersion) {
 			t.Fatalf("expected ErrInvalidVersion, got %v", err)
@@ -458,6 +467,10 @@ func TestRegistrarFullFlowReuseAndBrandMismatch(t *testing.T) {
 		switch {
 		case r.URL.Path == "/checkin":
 			body, _ := io.ReadAll(r.Body)
+			// Serialized by firebase-messaging 0.4.5, independent of our encoder.
+			if checkinCount.Load() == 0 && hex.EncodeToString(body) != "221660036a120803120c39342e302e343630362e353118017003b00100" {
+				t.Errorf("wrong initial checkin: %x", body)
+			}
 			var req AndroidCheckinRequest
 			if err := req.Unmarshal(body); err != nil {
 				http.Error(w, "bad proto", http.StatusBadRequest)
@@ -494,12 +507,30 @@ func TestRegistrarFullFlowReuseAndBrandMismatch(t *testing.T) {
 				return
 			}
 			n := gcmCount.Add(1)
+			bundle := "com.ertelecom.smarthome"
+			if n == 2 {
+				bundle = "ru.inetra.intercom"
+			}
+			subtype, id, _ := strings.Cut(r.Form.Get("X-subtype"), "#")
+			parsed, err := uuid.Parse(id)
+			if err != nil || parsed.Version() != 4 || subtype != "wp:"+bundle || r.Form.Get("app") != "org.chromium.linux" || r.Form.Get("sender") != "BDOU99-h67HcA6JeFXHbSNMu7e2yNNu3RzoMj8TM4W88jITfq7ZmPvIM1Iv-4_l2LxQcYwhqby2xGpWwzjfAnG4" {
+				t.Error("unexpected Chrome registration form")
+			}
 			_, _ = fmt.Fprintf(w, "token=gcm-tok-%d", n)
 
 		case strings.HasSuffix(r.URL.Path, "/installations"):
 			if r.Header.Get("x-goog-api-key") == "" {
 				http.Error(w, "missing api key", http.StatusUnauthorized)
 				return
+			}
+			var install map[string]string
+			if err := json.NewDecoder(r.Body).Decode(&install); err != nil {
+				t.Error(err)
+			}
+			fid, err := base64.StdEncoding.DecodeString(install["fid"])
+			hb, _ := base64.StdEncoding.DecodeString(r.Header.Get("x-firebase-client"))
+			if err != nil || len(fid) != 17 || fid[0]>>4 != 7 || install["sdkVersion"] != "w:0.6.6" || string(hb) != `{"heartbeats": [], "version": 2}` {
+				t.Error("wrong Firebase installation request")
 			}
 			n := fisCount.Add(1)
 			lastProjectPath.Store(r.URL.Path)
@@ -515,9 +546,10 @@ func TestRegistrarFullFlowReuseAndBrandMismatch(t *testing.T) {
 			}
 			var payload struct {
 				Web struct {
-					Endpoint string `json:"endpoint"`
-					Auth     string `json:"auth"`
-					P256DH   string `json:"p256dh"`
+					Endpoint          string          `json:"endpoint"`
+					ApplicationPubKey json.RawMessage `json:"applicationPubKey"`
+					Auth              string          `json:"auth"`
+					P256DH            string          `json:"p256dh"`
 				} `json:"web"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
@@ -527,6 +559,9 @@ func TestRegistrarFullFlowReuseAndBrandMismatch(t *testing.T) {
 			if !strings.Contains(payload.Web.Endpoint, "gcm-tok-") || payload.Web.Auth == "" || payload.Web.P256DH == "" {
 				http.Error(w, "incomplete web sub", http.StatusBadRequest)
 				return
+			}
+			if string(payload.Web.ApplicationPubKey) != "null" || !strings.HasSuffix(payload.Web.Auth, "==") || !strings.HasSuffix(payload.Web.P256DH, "=") {
+				t.Error("wrong Web Push subscription")
 			}
 			n := fcmRegCount.Add(1)
 			_ = json.NewEncoder(w).Encode(map[string]string{
@@ -719,6 +754,10 @@ func TestLoopbackMTalkReceivesEncryptedDoorbellEventsAndHeartbeats(t *testing.T)
 			serverErrCh <- fmt.Errorf("read login: tag=%d err=%v", tag, err)
 			return
 		}
+		// Golden LoginRequest and IQ frames from firebase-messaging 0.4.5.
+		if hex.EncodeToString(body) != "0a0c39342e302e343630362e3531120f6d63732e616e64726f69642e636f6d1a0c313132323333343435353636220c3131323233333434353536362a0c3737383839393030313132323212616e64726f69642d31613231613237386265420b0a066e65775f766312013160006a070a00100118904e7001800102880101" {
+			t.Errorf("unexpected login: %x", body)
+		}
 		var loginReq LoginRequest
 		if err := loginReq.Unmarshal(body); err != nil {
 			serverErrCh <- fmt.Errorf("unmarshal login: %w", err)
@@ -747,8 +786,8 @@ func TestLoopbackMTalkReceivesEncryptedDoorbellEventsAndHeartbeats(t *testing.T)
 			serverErrCh <- err
 			return
 		}
-		tag, _, err = ReadMCSFrame(conn)
-		if err != nil || tag != MCSTagHeartbeatAck {
+		tag, body, err = ReadMCSFrame(conn)
+		if err != nil || tag != MCSTagHeartbeatAck || !bytes.Equal(body, []byte{0x10, 0x02}) {
 			serverErrCh <- fmt.Errorf("expected heartbeat ack, got tag=%d err=%v", tag, err)
 			return
 		}
@@ -780,9 +819,9 @@ func TestLoopbackMTalkReceivesEncryptedDoorbellEventsAndHeartbeats(t *testing.T)
 			return
 		}
 		// Expect ACK frame.
-		tag, _, err = ReadMCSFrame(conn)
-		if err != nil || tag != MCSTagHeartbeatAck {
-			serverErrCh <- fmt.Errorf("expected ack after ring, got tag=%d err=%v", tag, err)
+		tag, body, err = ReadMCSFrame(conn)
+		if err != nil || tag != 7 || hex.EncodeToString(body) != "10011a003a0e080c120a0a08303a72696e672d31" {
+			serverErrCh <- fmt.Errorf("expected selective ack after ring, got tag=%d err=%v", tag, err)
 			return
 		}
 		ackCount.Add(1)
@@ -808,9 +847,9 @@ func TestLoopbackMTalkReceivesEncryptedDoorbellEventsAndHeartbeats(t *testing.T)
 			serverErrCh <- err
 			return
 		}
-		tag, _, err = ReadMCSFrame(conn)
-		if err != nil || tag != MCSTagStreamAck {
-			serverErrCh <- fmt.Errorf("expected stream ack after end, got tag=%d err=%v", tag, err)
+		tag, body, err = ReadMCSFrame(conn)
+		if err != nil || tag != 7 || hex.EncodeToString(body) != "10011a003a0d080c12090a07303a656e642d31" {
+			serverErrCh <- fmt.Errorf("expected selective ack after end, got tag=%d err=%v", tag, err)
 			return
 		}
 		ackCount.Add(1)
@@ -1293,3 +1332,22 @@ func (g *gatedPushBinder) RegisterPushDevice(ctx context.Context, token string) 
 }
 
 func (g *gatedPushBinder) UnregisterPushDevice(context.Context) error { return nil }
+
+func TestHeartbeatClosesSilentConnection(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client, server := net.Pipe()
+		defer func() { _ = server.Close() }()
+		s := &mtalkSession{listener: NewListener(ListenerConfig{}), conn: client, done: make(chan struct{}), lastMessage: time.Now(), lastStreamID: 1}
+		s.wg.Add(1)
+		go s.heartbeatLoop()
+		defer func() { close(s.done); _ = client.Close(); s.wg.Wait() }()
+		start := time.Now()
+		tag, body, err := ReadMCSFrame(server)
+		if err != nil || tag != MCSTagHeartbeatPing || !bytes.Equal(body, []byte{0x10, 1}) || time.Since(start) != 20*time.Second {
+			t.Fatalf("unexpected heartbeat %d %x %v after %v", tag, body, err, time.Since(start))
+		}
+		if _, _, err := ReadMCSFrame(server); !errors.Is(err, io.EOF) || time.Since(start) != 25*time.Second {
+			t.Fatalf("silent connection: %v after %v", err, time.Since(start))
+		}
+	})
+}

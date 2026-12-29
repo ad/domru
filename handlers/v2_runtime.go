@@ -1001,6 +1001,12 @@ func (h *Handler) dndLockForPlace(accountID, placeID string) *sync.Mutex {
 // screen sections, and screen settings for placeID and returns the deduplicated
 // AggregatedCamera slice.
 func (h *Handler) discoverPlaceCameras(ctx context.Context, acc config.Account, placeID string) ([]proptech.AggregatedCamera, error) {
+	cams, _, err := h.discoverCameraSources(ctx, acc, placeID)
+	return cams, err
+}
+
+// A partial result is useful to the UI but cannot establish camera removal.
+func (h *Handler) discoverCameraSources(ctx context.Context, acc config.Account, placeID string) ([]proptech.AggregatedCamera, bool, error) {
 	var (
 		wg         sync.WaitGroup
 		acs        []proptech.AccessControl
@@ -1048,12 +1054,12 @@ func (h *Handler) discoverPlaceCameras(ctx context.Context, acc config.Account, 
 	// Propagate auth / WAF failures immediately.
 	for _, err := range []error{acErr, placeErr, publicErr, secErr, scrErr} {
 		if err != nil && (proptech.IsServicePipeBlock(err) || proptech.IsUnauthorized(err)) {
-			return nil, err
+			return nil, false, err
 		}
 	}
 	// If all three primary camera sources failed, surface the first error.
 	if acErr != nil && placeErr != nil && publicErr != nil {
-		return nil, acErr
+		return nil, false, acErr
 	}
 
 	if acErr == nil {
@@ -1062,7 +1068,7 @@ func (h *Handler) discoverPlaceCameras(ctx context.Context, acc config.Account, 
 
 	aggregated := proptech.AggregatePlaceCameras(placeID, acs, placeCams, publicCams, sections, screens)
 	h.recordV2Cameras(acc.ID, placeID, aggregated)
-	return aggregated, nil
+	return aggregated, acErr == nil && placeErr == nil && publicErr == nil && secErr == nil && scrErr == nil, nil
 }
 
 // syncGo2RTCCameras discovers all cameras across enabled accounts and updates
@@ -1072,6 +1078,8 @@ func (h *Handler) syncGo2RTCCameras(ctx context.Context) (go2rtc.ManagerStatus, 
 		return go2rtc.ManagerStatus{}, go2rtc.ErrDisabled
 	}
 
+	incomplete := make(map[string]bool)
+	var discoveryErr error
 	accounts := h.Store.Enabled()
 	targets := make([]go2rtc.CameraTarget, 0)
 	seen := make(map[string]struct{})
@@ -1081,6 +1089,8 @@ func (h *Handler) syncGo2RTCCameras(ctx context.Context) (go2rtc.ManagerStatus, 
 			return h.ProptechClient().QueryPlaces(ctx, creds, "")
 		})
 		if err != nil {
+			incomplete[acc.ID] = true
+			discoveryErr = err
 			continue
 		}
 		h.recordV2Places(acc.ID, places)
@@ -1089,8 +1099,12 @@ func (h *Handler) syncGo2RTCCameras(ctx context.Context) (go2rtc.ManagerStatus, 
 				continue
 			}
 			pid := strconv.FormatInt(sp.Place.ID, 10)
-			cams, err := h.discoverPlaceCameras(ctx, acc, pid)
+			cams, complete, err := h.discoverCameraSources(ctx, acc, pid)
+			if !complete {
+				incomplete[acc.ID] = true
+			}
 			if err != nil {
+				discoveryErr = err
 				continue
 			}
 			for _, cam := range cams {
@@ -1113,13 +1127,13 @@ func (h *Handler) syncGo2RTCCameras(ctx context.Context) (go2rtc.ManagerStatus, 
 	}
 
 	sm := h.StreamManager()
-	if err := sm.SyncCameras(ctx, targets); err != nil {
+	if err := sm.SyncCameraDiscovery(ctx, targets, incomplete); err != nil {
 		return sm.Status(ctx), err
 	}
 	if err := sm.Reconcile(ctx); err != nil {
 		return sm.Status(ctx), err
 	}
-	return sm.Status(ctx), nil
+	return sm.Status(ctx), discoveryErr
 }
 
 // writeProptechError translates proptech / account errors into safe JSON HTTP

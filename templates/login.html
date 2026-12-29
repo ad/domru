@@ -21,7 +21,7 @@
         }
         * { box-sizing: border-box; }
         html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; line-height: 1.5; }
-        body { display: flex; align-items: center; justify-content: center; padding: 20px; }
+        body { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; }
         .auth-card { width: 100%; max-width: 440px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 28px; box-shadow: 0 4px 18px rgba(15, 23, 42, 0.06); }
         .auth-title { margin: 0 0 6px; font-size: 22px; font-weight: 700; }
         .auth-sub { margin: 0 0 20px; font-size: 14px; color: var(--muted); }
@@ -42,12 +42,19 @@
         .footer-link { margin-top: 18px; text-align: center; font-size: 13px; }
         .footer-link a { color: var(--primary); text-decoration: none; }
         .footer-link a:hover { text-decoration: underline; }
+        @media (max-width: 480px) {
+            body { padding: 12px; }
+            .auth-card { padding: 18px; }
+            .auth-title { font-size: 20px; }
+            .tabs { grid-template-columns: auto 1fr; }
+            .tab-btn { padding: 10px 6px; font-size: 13px; }
+        }
     </style>
 </head>
 <body>
     <main class="auth-card">
         <h1 class="auth-title">Добавление аккаунта</h1>
-        <p class="auth-sub">Дом.ру («Умный Дом.ру») и Электронный город («Мой Дом»)</p>
+        <p class="auth-sub">Дом.ру («Умный Дом.ру»)<br>Электронный город («Мой Дом»)</p>
 
         <div class="tabs" role="tablist">
             <button type="button" class="tab-btn {{ if ne .ActiveTab "token" }}active{{ end }}" data-tab="login" role="tab" aria-selected="{{ if ne .ActiveTab "token" }}true{{ else }}false{{ end }}">Телефон / Договор</button>
@@ -58,8 +65,8 @@
             <form action="{{ .HassioIngress }}/login" method="post">
                 <div class="field">
                     <label for="phone-input">Номер телефона или договора</label>
-                    <input id="phone-input" type="text" required name="phone" value="{{ .Phone }}" placeholder="+7 999 111-22-33 или номер договора" autocomplete="username">
-                    <span class="hint">Поддерживается телефон (10 или 11 цифр) и номер договора. Вход по паролю или SMS определится автоматически.</span>
+                    <input id="phone-input" type="text" required name="phone" value="{{ .Phone }}" placeholder="+7 999 111-22-33" autocomplete="username">
+                    <span class="hint">Введите номер телефона из 10 или 11 цифр либо номер договора. Сервис выберет вход по паролю или SMS.</span>
                 </div>
                 <div class="alert alert-danger">{{ .LoginError }}</div>
                 <button type="submit" class="btn">Продолжить</button>

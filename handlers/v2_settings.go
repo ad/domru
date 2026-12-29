@@ -93,6 +93,16 @@ func maskSecret(v string) (masked string, isSet bool) {
 	return proptech.Redacted, true
 }
 
+// Exclude embedded HTTP credentials from both the API and the dashboard.
+func publicSettingsURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	u.User = nil
+	return u.String()
+}
+
 func buildMaskedSettingsResponse(s config.Settings) v2SettingsResponse {
 	apiKey, apiKeySet := maskSecret(s.APIKey)
 	go2rtcPass, go2rtcPassSet := maskSecret(s.Go2RTC.Password)
@@ -103,7 +113,7 @@ func buildMaskedSettingsResponse(s config.Settings) v2SettingsResponse {
 		APIKeySet: apiKeySet,
 		Go2RTC: v2Go2RTCSettingsResponse{
 			Enabled:        s.Go2RTC.Enabled,
-			BaseURL:        s.Go2RTC.BaseURL,
+			BaseURL:        publicSettingsURL(s.Go2RTC.BaseURL),
 			RTSPHost:       s.Go2RTC.RTSPHost,
 			Username:       s.Go2RTC.Username,
 			Password:       go2rtcPass,
@@ -112,7 +122,7 @@ func buildMaskedSettingsResponse(s config.Settings) v2SettingsResponse {
 			KeepWarmHidden: s.Go2RTC.KeepWarmHidden,
 		},
 		Notifications: v2NotificationSettingsResponse{
-			WebhookURL:       s.Notifications.WebhookURL,
+			WebhookURL:       publicSettingsURL(s.Notifications.WebhookURL),
 			WebhookSecret:    webhookSecret,
 			WebhookSecretSet: webhookSecretSet,
 			HAEventsEnabled:  s.Notifications.IsHAEventsEnabled(),
@@ -244,7 +254,8 @@ func applySettingsPatch(dst *config.Settings, req v2SettingsUpdateRequest) {
 		if req.Go2RTC.Enabled != nil {
 			dst.Go2RTC.Enabled = *req.Go2RTC.Enabled
 		}
-		if req.Go2RTC.BaseURL != nil {
+		// The form posts back the public URL even if the user did not edit it.
+		if req.Go2RTC.BaseURL != nil && *req.Go2RTC.BaseURL != publicSettingsURL(dst.Go2RTC.BaseURL) {
 			dst.Go2RTC.BaseURL = go2rtc.NormalizeBaseURL(*req.Go2RTC.BaseURL)
 		}
 		if req.Go2RTC.RTSPHost != nil {
@@ -265,7 +276,7 @@ func applySettingsPatch(dst *config.Settings, req v2SettingsUpdateRequest) {
 	}
 
 	if req.Notifications != nil {
-		if req.Notifications.WebhookURL != nil {
+		if req.Notifications.WebhookURL != nil && *req.Notifications.WebhookURL != publicSettingsURL(dst.Notifications.WebhookURL) {
 			dst.Notifications.WebhookURL = strings.TrimSpace(*req.Notifications.WebhookURL)
 		}
 		if req.Notifications.WebhookSecret != nil && *req.Notifications.WebhookSecret != proptech.Redacted {

@@ -19,7 +19,23 @@ import (
 var templateFs embed.FS
 
 func main() {
-	store := config.InitStore()
+	if err := run(config.InitStore()); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func newHTTPServer(port int, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              ":" + strconv.Itoa(port),
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+}
+
+func run(store *config.Store) error {
 	h := handlers.NewHandlers(store, templateFs)
 
 	startupCtx, cancelStartup := context.WithTimeout(context.Background(), 30*time.Second)
@@ -33,12 +49,7 @@ func main() {
 	h.RegisterRoutes(mux)
 
 	port := store.Port()
-	server := &http.Server{
-		Addr:              ":" + strconv.Itoa(port),
-		Handler:           mux,
-		ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout:       120 * time.Second,
-	}
+	server := newHTTPServer(port, mux)
 
 	sigCtx, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stopSignals()
@@ -52,11 +63,9 @@ func main() {
 		close(errCh)
 	}()
 
+	var serveErr error
 	select {
-	case err, ok := <-errCh:
-		if ok && err != nil {
-			log.Printf("ListenAndServe: %v", err)
-		}
+	case serveErr = <-errCh:
 	case <-sigCtx.Done():
 		log.Println("shutdown signal received; stopping server and background managers")
 	}
@@ -76,4 +85,5 @@ func main() {
 	if err := h.Shutdown(rtShutdownCtx); err != nil {
 		log.Printf("runtime shutdown: %v", err)
 	}
+	return serveErr
 }

@@ -4,67 +4,59 @@ import (
 	"context"
 	"log"
 	"net/http"
-	"time"
 )
 
-// Operators ...
-func (h *Handler) Operators() (string, error) {
-	var (
-		body   []byte
-		err    error
-		client = http.DefaultClient
-	)
-
-	url := API_OPERATORS
-
-	request, err := http.NewRequest("GET", url, nil)
-	if err != nil {
-		return "", err
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second*30)
+// Operators returns the public Dom.ru operators list.
+func (h *Handler) Operators(ctx context.Context) (string, error) {
+	reqCtx, cancel := context.WithTimeout(ctx, defaultRequestTimeout)
 	defer cancel()
-	request = request.WithContext(ctx)
 
-	rt := WithHeader(client.Transport)
-	rt.Set("Host", API_HOST)
-	rt.Set("Content-Type", "application/json; charset=UTF-8")
-	rt.Set("User-Agent", GenerateUserAgent(h.Config.Operator, h.Config.UUID, 0))
-	client.Transport = rt
-
-	resp, err := client.Do(request)
+	request, err := http.NewRequestWithContext(reqCtx, http.MethodGet, h.apiURL(API_OPERATORS), nil)
 	if err != nil {
 		return "", err
 	}
 
+	var operator int
+	var devUUID string
+	if acc, ok := h.Store.Primary(); ok {
+		operator = acc.Operator
+		devUUID = acc.UUID
+	}
+
+	if h.apiBaseURL == "https://"+API_HOST {
+		request.Host = API_HOST
+	}
+	request.Header.Set("Content-Type", "application/json; charset=UTF-8")
+	request.Header.Set("User-Agent", GenerateUserAgent(operator, devUUID, 0))
+
+	resp, err := h.httpClient.Do(request)
+	if err != nil {
+		return "", err
+	}
 	defer func() {
-		err2 := resp.Body.Close()
-		if err2 != nil {
-			log.Println(err2)
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			log.Printf("close operators response body: %v", closeErr)
 		}
 	}()
 
-	// log.Printf("%#v", resp)
-
-	if body, err = ReadResponseBody(resp); err != nil {
+	body, err := ReadResponseBody(resp)
+	if err != nil {
 		return "", err
 	}
 
 	return string(body), nil
 }
 
-// OperatorsHandler ...
+// OperatorsHandler serves GET /operators.
 func (h *Handler) OperatorsHandler(w http.ResponseWriter, r *http.Request) {
-	// log.Println("/operators")
-
-	data, err := h.Operators()
+	data, err := h.Operators(r.Context())
 	if err != nil {
-		data = err.Error()
 		log.Println("operatorsHandler", err.Error())
+		writeJSONError(w, http.StatusBadGateway, err.Error())
+		return
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-
 	if _, err := w.Write([]byte(data)); err != nil {
 		log.Println("operatorsHandler", err.Error())
 	}

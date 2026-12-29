@@ -1,76 +1,54 @@
 package handlers
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
 	"net/url"
 	"strconv"
-	"time"
 )
 
-// Stream ...
+// Stream fetches the camera stream URL for cameraID, using optional placeID
+// for User-Agent entrance selection and routing via ?accountID, cached owner,
+// or the primary account. Neither placeID nor accountID is forwarded upstream.
 func (h *Handler) Stream(r *http.Request) (string, error) {
-	var (
-		body     string
-		respBody []byte
-		err      error
-		client   = http.DefaultClient
-	)
-
 	query := r.URL.Query()
 	cameraID := query.Get("cameraID")
+	placeIDStr := query.Get("placeID")
 
-	// Конвертируем placeID из строки в int64
-	placeIDInt, _ := strconv.ParseInt(query.Get("placeID"), 10, 64)
+	acc, err := h.resolveAccount(r, placeIDStr, cameraID)
+	if err != nil {
+		return "", err
+	}
 
-	targetRawURL := fmt.Sprintf(API_CAMERA_GET_STREAM, cameraID)
+	placeIDInt, _ := strconv.ParseInt(placeIDStr, 10, 64)
 
-	targetURL, _ := url.Parse(targetRawURL)
+	targetRawURL := h.apiURL(fmt.Sprintf(API_CAMERA_GET_STREAM, cameraID))
+	targetURL, err := url.Parse(targetRawURL)
+	if err != nil {
+		return "", err
+	}
 
-	// placeID нужен только для User-Agent, наверх его не передаём
+	// placeID и accountID используются локально, наверх их не передаём
 	query.Del("placeID")
+	query.Del("accountID")
 	targetURL.RawQuery = query.Encode()
 
-	request, err := http.NewRequest("GET", targetURL.String(), nil)
+	status, respBody, err := h.doAccountRequest(
+		r.Context(),
+		acc,
+		http.MethodGet,
+		targetURL.String(),
+		nil,
+		placeIDInt,
+		"application/json; charset=UTF-8",
+	)
 	if err != nil {
-		return body, err
+		return "", err
 	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second*30)
-	defer cancel()
-	request = request.WithContext(ctx)
-
-	operator := strconv.Itoa(h.Config.Operator)
-
-	rt := WithHeader(client.Transport)
-	rt.Set("Host", API_HOST)
-	rt.Set("Content-Type", "application/json; charset=UTF-8")
-	rt.Set("User-Agent", GenerateUserAgent(h.Config.Operator, h.Config.UUID, placeIDInt))
-	rt.Set("Operator", operator)
-	rt.Set("Authorization", "Bearer "+h.Config.Token)
-	client.Transport = rt
-
-	resp, err := client.Do(request)
-	if err != nil {
-		return body, err
-	}
-
-	defer func() {
-		err2 := resp.Body.Close()
-		if err2 != nil {
-			log.Println(err2)
-		}
-	}()
-
-	if resp.StatusCode == 409 {
-		return "token can't be refreshed", nil
-	}
-
-	if respBody, err = ReadResponseBody(resp); err != nil {
-		return string(respBody), err
+	if status == http.StatusConflict {
+		return "", ErrTokenExpired
 	}
 
 	type streamResponse struct {
@@ -80,29 +58,21 @@ func (h *Handler) Stream(r *http.Request) (string, error) {
 	}
 
 	var streamResp streamResponse
-	err = json.Unmarshal(respBody, &streamResp)
-	if err != nil {
+	if err := json.Unmarshal(respBody, &streamResp); err != nil {
 		return "", fmt.Errorf("json parse error: %w", err)
 	}
 
 	return streamResp.Data.URL, nil
 }
 
-// StreamHandler ...
+// StreamHandler serves GET /stream.
 func (h *Handler) StreamHandler(w http.ResponseWriter, r *http.Request) {
-	// log.Println("/streamHandler")
-
-	data, err := h.Stream(r)
+	streamURL, err := h.Stream(r)
 	if err != nil {
-		data = err.Error()
-		log.Println("streamHandler", err.Error())
-
-		if _, err := w.Write([]byte(data)); err != nil {
-			log.Println("streamHandler", err.Error())
-		}
-
+		log.Println("streamHandler:", err.Error())
+		writeJSONError(w, httpStatusForAccountErr(err), err.Error())
 		return
 	}
 
-	http.Redirect(w, r, data, http.StatusFound)
+	http.Redirect(w, r, streamURL, http.StatusFound)
 }

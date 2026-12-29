@@ -1,13 +1,11 @@
 package handlers
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
 	"strconv"
-	"time"
 )
 
 type EventsInputModel struct {
@@ -25,166 +23,95 @@ type EventsInputModel struct {
 			Type  string `json:"type,omitempty"`
 			Value bool   `json:"value,omitempty"`
 		} `json:"value,omitempty"`
-		EventStatusValue interface{}   `json:"eventStatusValue,omitempty"`
-		Actions          []interface{} `json:"actions,omitempty"`
+		EventStatusValue any   `json:"eventStatusValue,omitempty"`
+		Actions          []any `json:"actions,omitempty"`
 	} `json:"data,omitempty"`
 }
 
-// Events ...
-func (h *Handler) Events(w http.ResponseWriter, r *http.Request) (string, error) {
-	var (
-		body   []byte
-		err    error
-		client = http.DefaultClient
-	)
-
-	query := r.URL.Query()
-	placeID := query.Get("placeID")
-
+// Events fetches raw events JSON for placeID using ?accountID, cached place
+// owner, or primary account.
+func (h *Handler) Events(r *http.Request) (string, error) {
+	placeID := r.URL.Query().Get("placeID")
 	if placeID == "" {
-		return "provide placeID", fmt.Errorf("%s", "provide placeID")
+		return "", fmt.Errorf("provide placeID")
 	}
 
-	url := fmt.Sprintf(API_EVENTS, placeID)
-	// log.Println("/eventsHandler", url)
-
-	request, err := http.NewRequest("GET", url, nil)
+	acc, err := h.resolveAccount(r, placeID, "")
 	if err != nil {
 		return "", err
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second*30)
-	defer cancel()
-
-	request = request.WithContext(ctx)
-
-	operator := strconv.Itoa(h.Config.Operator)
-
-	// Конвертируем placeID из строки в int64
 	placeIDInt, _ := strconv.ParseInt(placeID, 10, 64)
+	targetURL := h.apiURL(fmt.Sprintf(API_EVENTS, placeID))
 
-	rt := WithHeader(client.Transport)
-	rt.Set("Host", API_HOST)
-	rt.Set("Content-Type", "application/json; charset=UTF-8")
-	rt.Set("User-Agent", GenerateUserAgent(h.Config.Operator, h.Config.UUID, placeIDInt))
-	rt.Set("Operator", operator)
-	rt.Set("Authorization", "Bearer "+h.Config.Token)
-	client.Transport = rt
-
-	resp, err := client.Do(request)
+	status, body, err := h.doAccountRequest(
+		r.Context(),
+		acc,
+		http.MethodGet,
+		targetURL,
+		nil,
+		placeIDInt,
+		"application/json; charset=UTF-8",
+	)
 	if err != nil {
 		return "", err
 	}
-
-	defer func() {
-		err2 := resp.Body.Close()
-		if err2 != nil {
-			log.Println(err2)
-		}
-	}()
-
-	// log.Printf("%#v", resp)
-
-	if resp.StatusCode == 409 { // Conflict (tokent already expired)
-		return "token can't be refreshed", nil
-	}
-
-	if body, err = ReadResponseBody(resp); err != nil {
-		return "", err
+	if status == http.StatusConflict {
+		return ErrTokenExpired.Error(), nil
 	}
 
 	return string(body), nil
 }
 
-// Events ...
-func (h *Handler) LastEvent(w http.ResponseWriter, r *http.Request) (events EventsInputModel, err error) {
-	var (
-		body   []byte
-		client = http.DefaultClient
-	)
+// LastEvent fetches and parses the events list for placeID.
+func (h *Handler) LastEvent(r *http.Request) (EventsInputModel, error) {
+	var events EventsInputModel
 
-	query := r.URL.Query()
-	placeID := query.Get("placeID")
-
-	if placeID == "" {
-		return events, fmt.Errorf("%s", "provide placeID")
-	}
-
-	url := fmt.Sprintf(API_EVENTS, placeID)
-	// log.Println("/eventsHandler", url)
-
-	request, err := http.NewRequest("GET", url, nil)
+	raw, err := h.Events(r)
 	if err != nil {
 		return events, err
 	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second*30)
-	defer cancel()
-
-	request = request.WithContext(ctx)
-
-	operator := strconv.Itoa(h.Config.Operator)
-
-	// Конвертируем placeID из строки в int64
-	placeIDInt, _ := strconv.ParseInt(placeID, 10, 64)
-
-	rt := WithHeader(client.Transport)
-	rt.Set("Host", API_HOST)
-	rt.Set("Content-Type", "application/json; charset=UTF-8")
-	rt.Set("User-Agent", GenerateUserAgent(h.Config.Operator, h.Config.UUID, placeIDInt))
-	rt.Set("Operator", operator)
-	rt.Set("Authorization", "Bearer "+h.Config.Token)
-	client.Transport = rt
-
-	resp, err := client.Do(request)
-	if err != nil {
-		return events, err
+	if raw == ErrTokenExpired.Error() {
+		return events, ErrTokenExpired
 	}
 
-	defer func() {
-		err2 := resp.Body.Close()
-		if err2 != nil {
-			log.Println(err2)
-		}
-	}()
-
-	// log.Printf("%#v", resp)
-
-	if resp.StatusCode == 409 { // Conflict (tokent already expired)
-		return events, fmt.Errorf("%s", "token can't be refreshed")
-	}
-
-	if body, err = ReadResponseBody(resp); err != nil {
-		return events, err
-	}
-
-	if err := json.Unmarshal(body, &events); err != nil {
-		return events, fmt.Errorf("json parse error: %q", err)
-
+	if err := json.Unmarshal([]byte(raw), &events); err != nil {
+		return events, fmt.Errorf("json parse error: %w", err)
 	}
 
 	return events, nil
 }
 
-// EventsHandler ...
+// EventsHandler serves GET /events.
 func (h *Handler) EventsHandler(w http.ResponseWriter, r *http.Request) {
-	data, err := h.Events(w, r)
+	data, err := h.Events(r)
 	if err != nil {
-		log.Println("eventsHandler", err.Error())
+		log.Println("eventsHandler:", err.Error())
+		status := httpStatusForAccountErr(err)
+		if r.URL.Query().Get("placeID") == "" {
+			status = http.StatusBadRequest
+		}
+		writeJSONError(w, status, err.Error())
+		return
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-
 	if _, err := w.Write([]byte(data)); err != nil {
-		log.Println("eventsHandler", err.Error())
+		log.Println("eventsHandler:", err.Error())
 	}
 }
 
-// EventsHandler ...
+// LastEventHandler serves GET /events/last.
 func (h *Handler) LastEventHandler(w http.ResponseWriter, r *http.Request) {
-	data, err := h.LastEvent(w, r)
+	data, err := h.LastEvent(r)
 	if err != nil {
-		log.Println("lastEventHandler", err.Error())
+		log.Println("lastEventHandler:", err.Error())
+		status := httpStatusForAccountErr(err)
+		if r.URL.Query().Get("placeID") == "" {
+			status = http.StatusBadRequest
+		}
+		writeJSONError(w, status, err.Error())
+		return
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -192,17 +119,17 @@ func (h *Handler) LastEventHandler(w http.ResponseWriter, r *http.Request) {
 	if len(data.Data) > 0 {
 		b, err := json.Marshal(data.Data[0])
 		if err != nil {
-			log.Println("lastEventHandler", err.Error())
+			log.Println("lastEventHandler:", err.Error())
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
 		}
-
 		if _, err := w.Write(b); err != nil {
-			log.Println("lastEventHandler", err.Error())
+			log.Println("lastEventHandler:", err.Error())
 		}
-
 		return
 	}
 
 	if _, err := w.Write([]byte(`{"error": "events not found"}`)); err != nil {
-		log.Println("lastEventHandler", err.Error())
+		log.Println("lastEventHandler:", err.Error())
 	}
 }

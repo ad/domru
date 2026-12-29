@@ -91,8 +91,6 @@ input:focus ~ .bar:after {
   width: 50%;
 }
 
-
-
 button {
   font-size: 14px;
   display: inline-block;
@@ -149,9 +147,9 @@ figure {
 <body>
     <main id="wrapper">
         <figure>
-            <h1>Вход</h1>
+            <h1>Добавление аккаунта</h1>
             <form action="{{ .HassioIngress }}/login" method="post">
-                <div class="group">      
+                <div class="group">
                     <input type="text" required name="phone" value="{{ .Phone }}" placeholder="79991112233">
                     <span class="bar"></span>
                     <label>Номер телефона</label>
@@ -162,6 +160,9 @@ figure {
                     <button type="submit" class="btn">Войти по номеру телефона</button>
                 </div>
             </form>
+            <div style="margin-top: 12px; font-size: 14px;">
+                <a href="{{ .HassioIngress }}/">← Назад к списку аккаунтов</a>
+            </div>
         </figure>
     </main>
 </body>

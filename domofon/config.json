@@ -1,8 +1,8 @@
 {
   "name": "Domofon",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "slug": "domofon",
-  "description": "Web server and Home Assistant app for Dom.ru intercoms (cameras, door control, events)",
+  "description": "Web server and Home Assistant app for Dom.ru and Elektronny Gorod intercoms (cameras, door control, FCM push, SIP two-way audio, go2rtc, archive)",
   "url": "https://github.com/ad/domru",
   "image": "ghcr.io/ad/domru",
   "startup": "application",
@@ -15,6 +15,7 @@
     "share:rw"
   ],
   "hassio_api": true,
+  "homeassistant_api": true,
   "ingress": true,
   "ingress_port": 18000,
   "webui": "http://[HOST]:[PORT:18000]/",

@@ -5,7 +5,7 @@ CWD = $(shell pwd)
 SRC_DIRS := .
 GOCACHE ?= $$(pwd)/.go/cache
 BUILD_VERSION=$(shell cat domofon/config.json | awk 'BEGIN { FS="\""; RS="," }; { if ($$2 == "version") {print $$4} }')
-IMAGE ?= danielapatin/domru:${BUILD_VERSION}
+IMAGE ?= ghcr.io/ad/domru:${BUILD_VERSION}
 
 export DOCKER_CLI_EXPERIMENTAL=enabled
 
@@ -16,7 +16,7 @@ build:
 	    --build-arg="BUILD_VERSION=${BUILD_VERSION}" \
 		--output "type=docker,push=false" \
 		--tag $(IMAGE) \
-		--tag danielapatin/domru:latest \
+		--tag ghcr.io/ad/domru:latest \
 		.
 
 .PHONY: publish # Push the image to the remote registry
@@ -27,7 +27,7 @@ publish:
 		--build-arg="BUILD_VERSION=${BUILD_VERSION}" \
 		--output "type=image,push=true" \
 		--tag $(IMAGE) \
-		--tag danielapatin/domru:latest \
+		--tag ghcr.io/ad/domru:latest \
 		.
 
 lint:

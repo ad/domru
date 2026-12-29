@@ -5,7 +5,7 @@ services:
     build:
       context: "."
       dockerfile: Dockerfile
-    image: danielapatin/domru:latest
+    image: ghcr.io/ad/domru:latest
     container_name: domru
     restart: always
     networks:
@@ -14,6 +14,15 @@ services:
       - ${DOMRU_HOST_PORT:-8080}:18000
     environment:
       - DOMRU_PORT=18000
+      # Optional v2 security & integration settings:
+      # - DOMRU_API_KEY=change-me
+      # - DOMRU_GO2RTC_URL=http://go2rtc:1984
+      # - DOMRU_GO2RTC_RTSP_HOST=go2rtc:8554
+      # - DOMRU_GO2RTC_KEEP_WARM=false
+      # - DOMRU_WEBHOOK_URL=http://homeassistant.local:8123/api/webhook/domru_doorbell
+      # - DOMRU_WEBHOOK_SECRET=your-hmac-secret
+      # - DOMRU_FCM_ENABLED=true
+      # - DOMRU_SIP_ENABLED=true
     volumes:
       - ./accounts.json:/share/domofon/account.json
 

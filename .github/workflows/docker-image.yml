@@ -12,7 +12,7 @@ on:
 env:
   DOCKER_IMAGE_NAME: domru
   DOCKER_IMAGE_TAG: latest
-  GO_VERSION: '1.24'
+  GO_VERSION: '1.27'
 
 jobs:
   build_and_publish:
@@ -21,7 +21,7 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v3
+        uses: actions/checkout@v4
 
       - name: Docker Login
         uses: docker/login-action@v2

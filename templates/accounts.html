@@ -3,60 +3,66 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Domru</title>
-    <style type="text/css">
-html, body { height: 100%; background: white }
-body {
-    display: flex; flex-flow: row nowrap; justify-content: center; align-items: center; text-align:center;
-
-    font:1.5em/2em, cursive;
-    font-family: Arial, Helvetica, sans-serif;
-    color:#5b5983;
-}
-
-.group {
-    position: relative;
-    padding: 10px;
-}
-
-figure {
-    display:inline-block; padding:10px; margin:30px;
-    border:1px solid #ddd;
-    background:#fff;
-
-    position:relative;
-    box-shadow:0 1px 4px rgba(0,0,0,.1), 0 0 40px rgba(0,0,0,.05) inset;
-}
-
-.alert.alert-danger:empty {
-    display: none;
- }
+    <meta name="domru-base" content="{{ .HassioIngress }}">
+    <title>Выбор договора — Умный домофон</title>
+    <style>
+        :root {
+            --bg: #f4f6f9;
+            --card: #ffffff;
+            --border: #dce1e8;
+            --text: #1b2430;
+            --muted: #5c6878;
+            --primary: #0b74de;
+            --danger-bg: #fdecec;
+            --danger-border: #f5c2c2;
+            --danger-text: #a51d2d;
+            --radius: 10px;
+        }
+        * { box-sizing: border-box; }
+        html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; line-height: 1.5; }
+        body { display: flex; align-items: center; justify-content: center; padding: 20px; }
+        .auth-card { width: 100%; max-width: 520px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 28px; box-shadow: 0 4px 18px rgba(15, 23, 42, 0.06); }
+        .auth-title { margin: 0 0 6px; font-size: 22px; font-weight: 700; }
+        .auth-sub { margin: 0 0 18px; font-size: 14px; color: var(--muted); }
+        .alert-danger { background: var(--danger-bg); border: 1px solid var(--danger-border); color: var(--danger-text); padding: 10px 12px; border-radius: 7px; font-size: 13px; margin-bottom: 16px; }
+        .alert-danger:empty { display: none; }
+        .contract-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 10px; }
+        .contract-link { display: block; text-decoration: none; color: inherit; padding: 14px 16px; border: 1px solid var(--border); border-radius: 8px; background: #fafbfd; transition: border-color 0.15s, background 0.15s; }
+        .contract-link:hover { border-color: var(--primary); background: #f0f7ff; }
+        .contract-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+        .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; background: #e8f1fb; color: #0a529c; }
+        .contract-addr { margin: 6px 0 0; font-size: 14px; color: var(--text); }
+        .footer-link { margin-top: 18px; text-align: center; font-size: 13px; }
+        .footer-link a { color: var(--primary); text-decoration: none; }
+        .footer-link a:hover { text-decoration: underline; }
     </style>
 </head>
 <body>
-    <main id="wrapper">
-        <figure>
-            <h1>{{ .Phone }}</h1>
-            <div class="alert alert-danger">{{ .LoginError }}</div>
-            <h3>Выберите договор / адрес:</h3>
-            <ul style="padding-left: 0;">
-                {{ with .Accounts }}
-                    {{ range $index, $element := . }}
-                        {{ if $element.AccountID }}
-                        <a href="{{ $.HassioIngress }}/login/address?phone={{ $.Phone }}&index={{ $index }}&session={{ $.SessionID }}" style="text-decoration: none; color: inherit;">
-                            <li style="list-style: none; text-align: left; margin: 10px 0; padding: 12px; border: 1px solid #ddd; border-radius: 6px; background-color: #f9f9f9;">
-                                <div class="group">
-                                    <strong>Договор: {{ $element.AccountID }}</strong>
-                                    <small style="color: #666;">(Оператор: {{ $element.OperatorID }})</small>
-                                    <p style="margin: 5px 0; color: #333;">Адрес: {{ $element.Address }}</p>
-                                </div>
-                            </li>
+    <main class="auth-card">
+        <h1 class="auth-title">Выберите договор</h1>
+        <p class="auth-sub">Логин: <strong>{{ .Phone }}</strong>. После выбора будет отправлен код подтверждения по SMS.</p>
+
+        <div class="alert alert-danger">{{ .LoginError }}</div>
+
+        <ul class="contract-list">
+            {{ with .Accounts }}
+                {{ range $index, $element := . }}
+                    <li>
+                        <a class="contract-link" href="{{ $.HassioIngress }}/login/address?phone={{ $.Phone }}&index={{ $index }}&session={{ $.SessionID }}">
+                            <div class="contract-head">
+                                <strong>{{ if $element.AccountID }}Договор: {{ $element.AccountID }}{{ else }}Аккаунт #{{ $index }}{{ end }}</strong>
+                                <span class="badge">{{ if eq $element.OperatorID 1 }}Электронный город{{ else }}Дом.ру{{ end }} ({{ $element.OperatorID }})</span>
+                            </div>
+                            <p class="contract-addr">{{ $element.Address }}</p>
                         </a>
-                        {{ end }}
-                    {{ end }}
+                    </li>
                 {{ end }}
-            </ul>
-        </figure>
+            {{ end }}
+        </ul>
+
+        <div class="footer-link">
+            <a href="{{ .HassioIngress }}/login">← Назад ко входу</a>
+        </div>
     </main>
 </body>
 </html>

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/ad/domru/config"
+	"github.com/ad/domru/proptech"
 )
 
 const (
@@ -28,11 +29,16 @@ const (
 var ErrTokenExpired = errors.New("token can't be refreshed")
 
 type loginSession struct {
-	Phone     string
-	UUID      string
-	Accounts  []Account
-	Selected  *Account
-	CreatedAt time.Time
+	Phone            string
+	NormalizedLogin  string
+	UUID             string
+	Device           proptech.DeviceProfile
+	Mode             string // "password", "sms", "legacy"
+	Contracts        []proptech.Contract
+	SelectedContract *proptech.Contract
+	Accounts         []Account
+	Selected         *Account
+	CreatedAt        time.Time
 }
 
 type Handler struct {

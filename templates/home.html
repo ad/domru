@@ -3,267 +3,1766 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Domru</title>
-    <style type="text/css">
-html, body { height: 100%; background: white; margin: 0; }
-body {
-    font-family: Arial, Helvetica, sans-serif;
-    font-size: 16px;
-    line-height: 1.5;
-    color: #5b5983;
-    text-align: center;
-    padding: 16px;
-}
+    <meta name="domru-base" content="{{ .HassioIngress }}">
+    <meta name="domru-api-key-required" content="{{ if and .APIKeyEnabled (not .IsIngress) }}1{{ else }}0{{ end }}">
+    <title>Умный домофон — Панель управления</title>
+    <style>
+        :root {
+            --bg: #f3f5f8;
+            --surface: #ffffff;
+            --surface-2: #f8fafc;
+            --border: #dde3ec;
+            --text: #18212f;
+            --muted: #5a6678;
+            --primary: #0b74de;
+            --primary-hover: #085eb5;
+            --success: #16803c;
+            --success-bg: #e7f6ec;
+            --warn: #9a5b00;
+            --warn-bg: #fff4df;
+            --danger: #b42318;
+            --danger-bg: #fdecec;
+            --info: #0a529c;
+            --info-bg: #e8f1fb;
+            --muted-bg: #edf1f6;
+            --radius: 10px;
+            --shadow: 0 2px 10px rgba(15, 23, 42, 0.05);
+        }
+        * { box-sizing: border-box; }
+        html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; font-size: 14px; line-height: 1.5; }
+        a { color: var(--primary); }
+        code { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 12px; background: var(--muted-bg); padding: 2px 5px; border-radius: 4px; word-break: break-all; }
 
-.alert.alert-danger {
-    background-color: rgb(242, 222, 222);
-    border: 1px solid rgb(235, 204, 209);
-    border-radius: 4px;
-    box-sizing: border-box;
-    color: rgb(169, 68, 66);
-    line-height: 22.5px;
-    margin-bottom: 16px;
-    padding: 12px;
-    text-align: left;
-}
+        .topbar { background: var(--surface); border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 20; }
+        .topbar-inner { max-width: 1120px; margin: 0 auto; padding: 12px 16px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+        .brand-wrap { display: flex; align-items: center; gap: 10px; }
+        .brand-title { margin: 0; font-size: 18px; font-weight: 700; }
+        .topbar-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 
-.alert.alert-danger:empty {
-    display: none;
-}
+        #wrapper { max-width: 1120px; margin: 0 auto; padding: 16px; }
 
-#wrapper {
-    max-width: 820px;
-    margin: 0 auto;
-    text-align: left;
-}
+        .section-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; margin-bottom: 16px; box-shadow: var(--shadow); }
+        .section-header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 14px; }
+        .section-header h2, .section-header h3 { margin: 0; font-size: 17px; font-weight: 700; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+        .sub-title { margin: 14px 0 8px; font-size: 14px; font-weight: 700; color: var(--text); }
 
-.section-card {
-    margin: 16px 0;
-    padding: 16px;
-    border: 1px solid #e0e0e0;
-    border-radius: 8px;
-    background-color: #fafafa;
-}
+        .alert { padding: 10px 12px; border-radius: 7px; font-size: 13px; margin-bottom: 12px; }
+        .alert-danger { background: var(--danger-bg); border: 1px solid #f5c2c2; color: var(--danger); }
+        .alert-info { background: var(--info-bg); border: 1px solid #c5dcf7; color: var(--info); }
+        .alert-success { background: var(--success-bg); border: 1px solid #bce4c9; color: var(--success); }
+        .alert-warn { background: var(--warn-bg); border: 1px solid #f4d89e; color: var(--warn); }
+        .alert:empty { display: none; }
 
-.section-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 12px;
-    border-bottom: 2px solid #5b5983;
-    padding-bottom: 8px;
-    margin-bottom: 12px;
-}
+        .badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+        .badge-primary { background: var(--info-bg); color: var(--info); }
+        .badge-active { background: var(--success-bg); color: var(--success); }
+        .badge-disabled { background: var(--danger-bg); color: var(--danger); }
+        .badge-warn { background: var(--warn-bg); color: var(--warn); }
+        .badge-info { background: var(--info-bg); color: var(--info); }
+        .badge-muted { background: var(--muted-bg); color: var(--muted); }
+        .badge-hidden { background: #f3e8ff; color: #6b21a8; }
 
-.section-header h2, .section-header h3 {
-    margin: 0;
-    color: #5b5983;
-}
+        .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 7px 12px; font-size: 13px; font-weight: 600; border: 1px solid transparent; border-radius: 7px; background: var(--primary); color: #fff; cursor: pointer; text-decoration: none; }
+        .btn:hover { background: var(--primary-hover); }
+        .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+        .btn-sm { padding: 5px 10px; font-size: 12px; }
+        .btn-secondary { background: var(--surface); color: var(--text); border-color: var(--border); }
+        .btn-secondary:hover { background: var(--muted-bg); }
+        .btn-success { background: var(--success); color: #fff; }
+        .btn-success:hover { background: #116630; }
+        .btn-danger { background: var(--danger); color: #fff; }
+        .btn-danger:hover { background: #911c13; }
+        .btn-warn { background: #d97706; color: #fff; }
 
-.resp-table {
-    display: table;
-    width: 100%;
-    border-collapse: collapse;
-}
-.resp-table-body {
-    display: table-row-group;
-}
-.resp-table-row {
-    display: table-row;
-}
-.table-body-cell {
-    display: table-cell;
-    text-align: left;
-    padding: 6px 8px;
-    vertical-align: middle;
-}
+        .actions-inline { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+        .actions-inline form { display: inline; margin: 0; }
 
-.badge {
-    display: inline-block;
-    padding: 2px 8px;
-    border-radius: 4px;
-    font-size: 12px;
-    font-weight: bold;
-}
-.badge-primary { background: #e3f2fd; color: #0d47a1; }
-.badge-active { background: #d4edda; color: #155724; }
-.badge-disabled { background: #f8d7da; color: #721c24; }
+        .table-wrap { overflow-x: auto; }
+        table { width: 100%; border-collapse: collapse; }
+        th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+        th { font-size: 12px; text-transform: uppercase; letter-spacing: 0.03em; color: var(--muted); background: var(--surface-2); }
 
-.actions-inline {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    align-items: center;
-}
-.actions-inline form {
-    display: inline;
-    margin: 0;
-}
+        .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+        .place-card { background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 14px; margin-bottom: 12px; }
+        .place-head { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+        .finance-bar { display: flex; flex-wrap: wrap; gap: 14px; padding: 8px 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 7px; margin-bottom: 12px; font-size: 13px; }
+        .ac-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; }
+        .ac-card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
+        .ac-card img { width: 100%; max-width: 320px; height: auto; border-radius: 6px; border: 1px solid var(--border); display: block; margin-top: 8px; background: #111827; }
+        .entrance-row { padding: 8px; margin-top: 8px; border: 1px dashed var(--border); border-radius: 6px; background: var(--surface-2); }
+        .code-box { margin-top: 8px; padding: 8px 10px; border-radius: 6px; background: var(--info-bg); color: var(--info); font-weight: 700; display: none; justify-content: space-between; align-items: center; gap: 8px; }
+        .code-box.visible { display: flex; }
 
-.btn {
-    display: inline-block;
-    padding: 6px 12px;
-    font-size: 13px;
-    border: 0;
-    border-radius: 4px;
-    background: #03a9f4;
-    color: #fff;
-    cursor: pointer;
-    text-decoration: none;
-}
-.btn-secondary { background: #6c757d; }
-.btn-danger { background: #d9534f; }
+        .dnd-list { display: flex; flex-direction: column; gap: 8px; }
+        .dnd-item { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 7px; }
+        .dnd-item.dependent { margin-left: 14px; border-left: 3px solid var(--primary); }
+        .dnd-hint { font-size: 12px; color: var(--muted); }
 
-pre {
-    text-align: left;
-    background: #fff;
-    border: 1px solid #e0e0e0;
-    border-radius: 4px;
-    padding: 12px;
-    overflow-x: auto;
-    font-size: 13px;
-}
+        .panel-box { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin-top: 10px; }
+        .cam-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 10px; }
+        .cam-card { background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+        .cam-preview { width: 100%; max-width: 320px; border-radius: 6px; border: 1px solid var(--border); display: none; background: #111827; }
+        .cam-preview.visible { display: block; }
+        .video-player { width: 100%; max-width: 480px; border-radius: 6px; background: #000; margin-top: 8px; display: block; }
 
-.place-card {
-    background: #fff;
-    border: 1px solid #e0e0e0;
-    border-radius: 6px;
-    padding: 12px;
-    margin: 10px 0;
-}
+        .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+        .field label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
+        .field input[type="text"], .field input[type="password"], .field input[type="url"], .field input[type="datetime-local"], .field select {
+            width: 100%; padding: 8px 10px; font-size: 13px; border: 1px solid var(--border); border-radius: 6px; background: #fff; color: var(--text);
+        }
+        .check-row { display: flex; align-items: center; gap: 8px; font-size: 13px; margin-top: 6px; cursor: pointer; }
+
+        pre { text-align: left; background: #0f172a; color: #e2e8f0; border-radius: 7px; padding: 12px; overflow-x: auto; font-size: 12px; line-height: 1.45; margin: 8px 0 0; }
+        details summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
+
+        /* Live incoming-call overlay/card */
+        .call-card { display: none; background: #111827; color: #f8fafc; border-radius: 12px; padding: 18px; margin-bottom: 16px; border: 2px solid #f59e0b; box-shadow: 0 10px 30px rgba(15, 23, 42, 0.25); }
+        .call-card.visible { display: block; }
+        .call-card.phase-active { border-color: #22c55e; }
+        .call-card.phase-connecting { border-color: #38bdf8; }
+        .call-card.phase-ended { border-color: #64748b; }
+        .call-card.phase-error { border-color: #ef4444; }
+        .call-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
+        .call-title { margin: 0; font-size: 19px; font-weight: 700; }
+        .call-meta { font-size: 13px; color: #cbd5e1; }
+        .call-body { display: grid; grid-template-columns: minmax(260px, 1.4fr) minmax(240px, 1fr); gap: 16px; align-items: start; }
+        @media (max-width: 720px) { .call-body { grid-template-columns: 1fr; } }
+        .call-stage { position: relative; background: #000; border-radius: 8px; overflow: hidden; aspect-ratio: 16 / 9; display: flex; align-items: center; justify-content: center; }
+        .call-stage img { width: 100%; height: 100%; object-fit: cover; display: block; }
+        .call-stage-placeholder { color: #94a3b8; font-size: 13px; padding: 16px; text-align: center; }
+        .call-controls { display: flex; flex-direction: column; gap: 10px; }
+        .call-btn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+        .call-status-note { font-size: 12px; color: #fde68a; background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(245, 158, 11, 0.35); border-radius: 6px; padding: 8px 10px; display: none; }
+        .call-status-note.visible { display: block; }
+
+        .api-key-bar { background: var(--warn-bg); border: 1px solid #f4d89e; border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+        .api-key-bar input { padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 13px; min-width: 220px; }
+
+        .events-table td { font-size: 13px; }
+        .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+        .muted { color: var(--muted); font-size: 12px; }
     </style>
 </head>
 <body>
+    <header class="topbar">
+        <div class="topbar-inner">
+            <div class="brand-wrap">
+                <h1 class="brand-title">Умный домофон</h1>
+                <span class="badge badge-muted">v{{ .Version }}</span>
+                <span id="ws-status-pill" class="badge badge-muted">WS: подключение…</span>
+            </div>
+            <div class="topbar-actions">
+                <a class="btn" href="{{ .HassioIngress }}/login">+ Добавить аккаунт</a>
+            </div>
+        </div>
+    </header>
+
     <main id="wrapper">
         {{ if .LoginError }}
             <div class="alert alert-danger">{{ .LoginError }}</div>
         {{ end }}
 
-        <div class="section-card">
-            <div class="section-header">
-                <h2>Аккаунты</h2>
-                <a class="btn" href="{{ .HassioIngress }}/login">+ Добавить аккаунт</a>
-            </div>
-            <div class="resp-table">
-                <div class="resp-table-body">
-                    {{ range .AllAccounts }}
-                    <div class="resp-table-row">
-                        <div class="table-body-cell">
-                            <strong>{{ .Name }}</strong>
-                            {{ if .Primary }}<span class="badge badge-primary">Основной</span>{{ end }}
-                            {{ if .Enabled }}<span class="badge badge-active">Активен</span>{{ else }}<span class="badge badge-disabled">Отключён</span>{{ end }}
-                            <br><small>+{{ .Login }} · ID: <code>{{ .ID }}</code></small>
-                        </div>
-                        <div class="table-body-cell">
-                            <div class="actions-inline">
-                                {{ if .Enabled }}
-                                    {{ if not .Primary }}
-                                    <form action="{{ $.HassioIngress }}/accounts/{{ .ID }}/primary?redirect=1" method="post">
-                                        <button type="submit" class="btn">Сделать основным</button>
-                                    </form>
-                                    {{ end }}
-                                    <form action="{{ $.HassioIngress }}/accounts/{{ .ID }}/disable?redirect=1" method="post">
-                                        <button type="submit" class="btn btn-secondary">Отключить</button>
-                                    </form>
-                                {{ else }}
-                                    <form action="{{ $.HassioIngress }}/accounts/{{ .ID }}/enable?redirect=1" method="post">
-                                        <button type="submit" class="btn">Включить</button>
-                                    </form>
-                                {{ end }}
-                                <form action="{{ $.HassioIngress }}/accounts/{{ .ID }}/delete" method="post" onsubmit="return confirm('Удалить аккаунт?');">
-                                    <button type="submit" class="btn btn-danger">Удалить</button>
-                                </form>
-                            </div>
-                        </div>
-                    </div>
-                    {{ end }}
+        {{ if and .APIKeyEnabled (not .IsIngress) }}
+        <div class="api-key-bar" id="client-apikey-bar">
+            <strong>API-ключ для /v2:</strong>
+            <input type="password" id="client-apikey-input" placeholder="Введите X-API-Key для этой вкладки" autocomplete="off">
+            <button type="button" class="btn btn-sm" id="client-apikey-save">Применить</button>
+            <span id="client-apikey-status" class="muted"></span>
+        </div>
+        {{ end }}
+
+        <!-- Live Incoming Call Overlay / Card -->
+        <section id="call-card" class="call-card" aria-live="polite">
+            <div class="call-head">
+                <div>
+                    <h2 class="call-title" id="call-gate-name">Домофон</h2>
+                    <div class="call-meta" id="call-meta-text"></div>
+                </div>
+                <div class="actions-inline">
+                    <span id="call-phase-badge" class="badge badge-warn">Входящий вызов</span>
+                    <span id="call-timer" class="badge badge-muted mono">00:00</span>
+                    <button type="button" class="btn btn-sm btn-secondary" id="call-dismiss-btn">Свернуть</button>
                 </div>
             </div>
-        </div>
+            <div class="call-body">
+                <div class="call-stage">
+                    <img id="call-snapshot-img" alt="Камера домофона" style="display:none;">
+                    <div id="call-stage-placeholder" class="call-stage-placeholder">Ожидание изображения с камеры…</div>
+                </div>
+                <div class="call-controls">
+                    <div id="call-audio-notice" class="call-status-note"></div>
+                    <div id="call-error-notice" class="call-status-note"></div>
+                    <div class="call-btn-grid">
+                        <button type="button" class="btn btn-success" id="call-answer-btn">Ответить</button>
+                        <button type="button" class="btn" id="call-open-btn">Открыть дверь</button>
+                        <button type="button" class="btn btn-secondary" id="call-mic-btn">Микрофон: выкл.</button>
+                        <button type="button" class="btn btn-secondary" id="call-mute-btn">Звук: вкл.</button>
+                    </div>
+                    <button type="button" class="btn btn-danger" id="call-hangup-btn">Завершить / Сбросить</button>
+                    <div id="call-go2rtc-info" class="call-meta"></div>
+                </div>
+            </div>
+        </section>
 
+        <!-- Accounts Overview -->
+        <section class="section-card">
+            <div class="section-header">
+                <h2>Аккаунты</h2>
+                <a class="btn btn-sm" href="{{ .HassioIngress }}/login">+ Добавить аккаунт</a>
+            </div>
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Аккаунт</th>
+                            <th>Бренд и FCM</th>
+                            <th>Управление</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {{ range .AllAccounts }}
+                        <tr>
+                            <td>
+                                <strong>{{ .Name }}</strong>
+                                {{ if .Primary }}<span class="badge badge-primary">Основной</span>{{ end }}
+                                {{ if .Enabled }}<span class="badge badge-active">Активен</span>{{ else }}<span class="badge badge-disabled">Отключён</span>{{ end }}
+                                <div class="muted">+{{ .Login }} · ID: <code>{{ .ID }}</code></div>
+                            </td>
+                            <td>
+                                <span class="badge badge-info">{{ .BrandLabel }}</span>
+                                <span class="badge {{ .FCMBadgeClass }}">{{ .FCMBadgeLabel }}</span>
+                            </td>
+                            <td>
+                                <div class="actions-inline">
+                                    {{ if .Enabled }}
+                                        {{ if not .Primary }}
+                                        <form action="{{ $.HassioIngress }}/accounts/{{ .ID }}/primary?redirect=1" method="post">
+                                            <button type="submit" class="btn btn-sm">Сделать основным</button>
+                                        </form>
+                                        {{ end }}
+                                        <form action="{{ $.HassioIngress }}/accounts/{{ .ID }}/disable?redirect=1" method="post">
+                                            <button type="submit" class="btn btn-sm btn-secondary">Отключить</button>
+                                        </form>
+                                    {{ else }}
+                                        <form action="{{ $.HassioIngress }}/accounts/{{ .ID }}/enable?redirect=1" method="post">
+                                            <button type="submit" class="btn btn-sm">Включить</button>
+                                        </form>
+                                    {{ end }}
+                                    <form action="{{ $.HassioIngress }}/accounts/{{ .ID }}/delete" method="post" onsubmit="return confirm('Удалить аккаунт?');">
+                                        <button type="submit" class="btn btn-sm btn-danger">Удалить</button>
+                                    </form>
+                                </div>
+                            </td>
+                        </tr>
+                        {{ end }}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- Per-Account Dashboards -->
         {{ range $acc := .Accounts }}
-        <div class="section-card">
+        <section class="section-card" data-account-section="{{ $acc.Account.ID }}">
             <div class="section-header">
                 <h3>
                     {{ $acc.Account.Name }}
                     {{ if $acc.IsPrimary }}<span class="badge badge-primary">Основной</span>{{ end }}
+                    <span class="badge badge-info">{{ $acc.BrandLabel }}</span>
+                    <span class="badge {{ $acc.FCMBadgeClass }}">{{ $acc.FCMBadgeLabel }}</span>
                 </h3>
-                <small>+{{ $acc.Account.Login }}</small>
+                <span class="muted">+{{ $acc.Account.Login }}</span>
             </div>
 
             {{ if $acc.Error }}
                 <div class="alert alert-danger">{{ $acc.Error }}</div>
             {{ end }}
 
-            <div class="resp-table">
-                <div class="resp-table-body">
-                    <div class="resp-table-row">
-                        <div class="table-body-cell">Статус:</div>
-                        <div class="table-body-cell">{{ if $acc.Finances.Blocked }}Заблокирован{{ else }}Активен{{ end }} {{ $acc.Finances.BlockType }}</div>
-                    </div>
-                    <div class="resp-table-row">
-                        <div class="table-body-cell">Баланс:</div>
-                        <div class="table-body-cell">{{ $acc.Finances.Balance }}₽</div>
-                    </div>
-                </div>
+            {{ if $acc.Finances.Available }}
+            <div class="finance-bar">
+                <span><strong>Статус:</strong> {{ if $acc.Finances.Blocked }}Заблокирован{{ else }}Активен{{ end }} {{ $acc.Finances.BlockType }}</span>
+                <span><strong>Баланс:</strong> {{ $acc.Finances.BalanceText }}₽</span>
+                {{ if $acc.Finances.AmountSumText }}<span><strong>К оплате:</strong> {{ $acc.Finances.AmountSumText }}₽</span>{{ end }}
+                {{ if $acc.Finances.TargetDate }}<span><strong>Дата списания:</strong> {{ $acc.Finances.TargetDate }}</span>{{ end }}
             </div>
+            {{ end }}
 
-            {{ if $acc.Places.Data }}
-                {{ range $place := $acc.Places.Data }}
-                <div class="place-card">
-                    <div><strong>Адрес:</strong> {{ $place.Place.Address.VisibleAddress }} (placeID: {{ $place.Place.ID }})</div>
-                    {{ if $place.Place.AccessControls }}
-                        {{ range $ac := $place.Place.AccessControls }}
-                        <div style="margin-top: 8px;">
-                            <span>{{ $ac.Name }}</span>
-                            <button class="btn" onclick="fetch('{{ $.HassioIngress }}/door?placeID={{ $place.Place.ID }}&accessControlID={{ $ac.ID }}&accountID={{ $acc.Account.ID }}'); return false;">Открыть</button>
+            {{ if $acc.Places }}
+                {{ range $place := $acc.Places }}
+                <div class="place-card" data-place-id="{{ $place.ID }}" data-account-id="{{ $acc.Account.ID }}">
+                    <div class="place-head">
+                        <div>
+                            <strong>Адрес:</strong> {{ $place.Address }}
+                            <span class="muted">(placeID: {{ $place.ID }})</span>
                         </div>
-                        <div style="margin-top: 8px;">
-                            <img src="{{ $.HassioIngress }}/snapshot?placeID={{ $place.Place.ID }}&accessControlID={{ $ac.ID }}&accountID={{ $acc.Account.ID }}" alt="Камера {{ $ac.Name }}" width="320">
+                        {{ if $place.Blocked }}<span class="badge badge-disabled">Заблокирован</span>{{ end }}
+                    </div>
+
+                    {{ if $place.Finances.Available }}
+                    <div class="finance-bar">
+                        <span><strong>Статус:</strong> {{ if $place.Finances.Blocked }}Заблокирован{{ else }}Активен{{ end }} {{ $place.Finances.BlockType }}</span>
+                        <span><strong>Баланс:</strong> {{ $place.Finances.BalanceText }}₽</span>
+                        {{ if $place.Finances.AmountSumText }}<span><strong>К оплате:</strong> {{ $place.Finances.AmountSumText }}₽</span>{{ end }}
+                        {{ if $place.Finances.TargetDate }}<span><strong>Оплатить до:</strong> {{ $place.Finances.TargetDate }}</span>{{ end }}
+                        {{ if $place.Finances.Company }}<span class="muted">{{ $place.Finances.Company }}</span>{{ end }}
+                    </div>
+                    {{ end }}
+
+                    <!-- Access Controls (Multi-entrance + Emergency Temporal Code) -->
+                    <div class="sub-title">Точки доступа</div>
+                    {{ if $place.AccessControls }}
+                    <div class="ac-grid">
+                        {{ range $ac := $place.AccessControls }}
+                        <div class="ac-card" data-ac-id="{{ $ac.ID }}">
+                            <div class="actions-inline" style="justify-content: space-between;">
+                                <strong>{{ $ac.Name }}</strong>
+                                <span class="muted">ID: {{ $ac.ID }}</span>
+                            </div>
+
+                            {{ if $ac.Entrances }}
+                                {{ range $ent := $ac.Entrances }}
+                                <div class="entrance-row">
+                                    <div class="actions-inline" style="justify-content: space-between;">
+                                        <span>{{ $ent.Name }} <span class="muted">(#{{ $ent.ID }})</span></span>
+                                        <button type="button" class="btn btn-sm js-open-door"
+                                            data-account-id="{{ $acc.Account.ID }}"
+                                            data-place-id="{{ $place.ID }}"
+                                            data-ac-id="{{ $ac.ID }}"
+                                            data-entrance-id="{{ $ent.ID }}">Открыть</button>
+                                    </div>
+                                    <img src="{{ $.HassioIngress }}/v2/places/{{ $place.ID }}/accesscontrols/{{ $ac.ID }}/snapshot?entranceID={{ $ent.ID }}&accountID={{ $acc.Account.ID }}&placeholder=1" alt="Снимок {{ $ent.Name }}" loading="lazy">
+                                </div>
+                                {{ end }}
+                            {{ else }}
+                                <div class="actions-inline" style="margin-top: 8px;">
+                                    <button type="button" class="btn btn-sm js-open-door"
+                                        data-account-id="{{ $acc.Account.ID }}"
+                                        data-place-id="{{ $place.ID }}"
+                                        data-ac-id="{{ $ac.ID }}"
+                                        data-legacy="{{ if $place.Legacy }}1{{ else }}0{{ end }}">Открыть</button>
+                                </div>
+                                <img src="{{ $.HassioIngress }}/snapshot?placeID={{ $place.ID }}&accessControlID={{ $ac.ID }}&accountID={{ $acc.Account.ID }}" alt="Камера {{ $ac.Name }}" width="320" loading="lazy">
+                            {{ end }}
+
+                            <div class="actions-inline" style="margin-top: 10px;">
+                                <button type="button" class="btn btn-sm btn-secondary js-temporal-code"
+                                    data-account-id="{{ $acc.Account.ID }}"
+                                    data-place-id="{{ $place.ID }}"
+                                    data-ac-id="{{ $ac.ID }}">Аварийный код</button>
+                            </div>
+                            <div class="code-box" id="tcode-{{ $acc.Account.ID }}-{{ $ac.ID }}">
+                                <span class="js-code-val"></span>
+                                <button type="button" class="btn btn-sm btn-secondary js-code-hide">Скрыть</button>
+                            </div>
                         </div>
                         {{ end }}
+                    </div>
                     {{ else }}
-                        <div><small>Нет доступных точек доступа (AccessControls)</small></div>
+                    <div class="muted">Нет доступных точек доступа (AccessControls)</div>
                     {{ end }}
+
+                    <!-- DND & Guest Access Controls -->
+                    <div class="grid-2" style="margin-top: 12px;">
+                        <!-- DND -->
+                        <div class="panel-box" data-dnd-box="{{ $place.ID }}">
+                            <div class="actions-inline" style="justify-content: space-between; margin-bottom: 8px;">
+                                <strong>Не беспокоить (DND)</strong>
+                                <button type="button" class="btn btn-sm btn-secondary js-dnd-refresh"
+                                    data-account-id="{{ $acc.Account.ID }}"
+                                    data-place-id="{{ $place.ID }}">Обновить</button>
+                            </div>
+                            <div class="dnd-list js-dnd-list" data-account-id="{{ $acc.Account.ID }}" data-place-id="{{ $place.ID }}">
+                                {{ if $place.DND }}
+                                    {{ range $d := $place.DND }}
+                                    <label class="dnd-item {{ if not $d.IsRoot }}dependent{{ end }}">
+                                        <span>
+                                            <strong>{{ $d.Name }}</strong>
+                                            {{ if $d.Hint }}<div class="dnd-hint">{{ $d.Hint }}</div>{{ end }}
+                                        </span>
+                                        <input type="checkbox" class="js-dnd-toggle"
+                                            data-account-id="{{ $acc.Account.ID }}"
+                                            data-place-id="{{ $place.ID }}"
+                                            data-dnd-type="{{ $d.Type }}"
+                                            data-is-root="{{ if $d.IsRoot }}1{{ else }}0{{ end }}"
+                                            {{ if $d.Status }}checked{{ end }}
+                                            {{ if and (not $d.IsRoot) (not $place.DNDRootOn) }}disabled{{ end }}>
+                                    </label>
+                                    {{ end }}
+                                {{ else }}
+                                    <div class="muted">Нажмите «Обновить» для загрузки настроек DND.</div>
+                                {{ end }}
+                            </div>
+                            <div class="muted js-dnd-status" style="margin-top: 6px;"></div>
+                        </div>
+
+                        <!-- Home Invite & Temporary Passes -->
+                        <div class="panel-box" data-guest-box="{{ $place.ID }}">
+                            <strong>Гостевой доступ</strong>
+                            <div class="actions-inline" style="margin-top: 8px;">
+                                <button type="button" class="btn btn-sm js-create-invite"
+                                    data-account-id="{{ $acc.Account.ID }}"
+                                    data-place-id="{{ $place.ID }}">Приглашение в дом</button>
+                                <button type="button" class="btn btn-sm btn-secondary js-load-passes"
+                                    data-account-id="{{ $acc.Account.ID }}"
+                                    data-place-id="{{ $place.ID }}">Временные пропуска</button>
+                            </div>
+                            <div class="js-invite-result" style="margin-top: 8px;"></div>
+                            <div class="js-passes-panel" style="margin-top: 10px; display: none;">
+                                <div class="actions-inline" style="margin-bottom: 8px;">
+                                    <select class="js-pass-ttl" aria-label="Срок действия пропуска"></select>
+                                    <button type="button" class="btn btn-sm js-create-pass"
+                                        data-account-id="{{ $acc.Account.ID }}"
+                                        data-place-id="{{ $place.ID }}">Выдать пропуск</button>
+                                </div>
+                                <div class="js-pass-controls" style="margin-bottom: 8px;"></div>
+                                <div class="js-pass-created" style="margin-bottom: 8px;"></div>
+                                <div class="js-pass-list"></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Paginated Event History with MP4 Clip Playback -->
+                    <div class="panel-box" data-events-box="{{ $place.ID }}">
+                        <div class="actions-inline" style="justify-content: space-between; margin-bottom: 8px;">
+                            <strong>История событий</strong>
+                            <div class="actions-inline">
+                                <button type="button" class="btn btn-sm btn-secondary js-events-load"
+                                    data-account-id="{{ $acc.Account.ID }}"
+                                    data-place-id="{{ $place.ID }}"
+                                    data-page="0">Загрузить</button>
+                                <button type="button" class="btn btn-sm btn-secondary js-events-prev"
+                                    data-account-id="{{ $acc.Account.ID }}"
+                                    data-place-id="{{ $place.ID }}" disabled>← Назад</button>
+                                <span class="muted js-events-page"></span>
+                                <button type="button" class="btn btn-sm btn-secondary js-events-next"
+                                    data-account-id="{{ $acc.Account.ID }}"
+                                    data-place-id="{{ $place.ID }}" disabled>Вперёд →</button>
+                            </div>
+                        </div>
+                        <div class="js-events-body muted">Нажмите «Загрузить» для просмотра событий и клипов MP4.</div>
+                        <div class="js-clip-container"></div>
+                    </div>
                 </div>
                 {{ end }}
             {{ end }}
 
-            {{ if $acc.Cameras.Data }}
-                <div class="place-card">
-                    <strong>Камеры:</strong>
-                    <div class="resp-table">
-                        <div class="resp-table-body">
-                            {{ range $cam := $acc.Cameras.Data }}
-                            <div class="resp-table-row">
-                                <div class="table-body-cell">Камера {{ $cam.ID }}: {{ $cam.Name }}</div>
-                                <div class="table-body-cell">
-                                    <code>http://{{ $.HostIP }}:{{ $.Port }}/stream?cameraID={{ $cam.ID }}&amp;accountID={{ $acc.Account.ID }}</code>
-                                </div>
-                            </div>
-                            {{ end }}
+            <!-- All Cameras (intercom, place, public, neighbor + hidden badge + live/archive/HLS) -->
+            {{ if $acc.Cameras }}
+            <div class="sub-title">Камеры ({{ len $acc.Cameras }})</div>
+            <div class="cam-grid">
+                {{ range $cam := $acc.Cameras }}
+                <div class="cam-card" data-camera-id="{{ $cam.ID }}" data-place-id="{{ $cam.PlaceID }}" data-account-id="{{ $acc.Account.ID }}">
+                    <div class="actions-inline" style="justify-content: space-between;">
+                        <strong>{{ $cam.Name }}</strong>
+                        <div class="actions-inline">
+                            <span class="badge badge-info">{{ $cam.SourceLabel }}</span>
+                            {{ if $cam.Hidden }}<span class="badge badge-hidden">Скрыта</span>{{ end }}
                         </div>
                     </div>
+                    <div class="muted">
+                        Камера {{ $cam.ID }} ·
+                        <code>http://{{ $.HostIP }}:{{ $.Port }}/stream?cameraID={{ $cam.ID }}&amp;accountID={{ $acc.Account.ID }}</code>
+                    </div>
+                    {{ if $cam.RTSPURL }}
+                    <div class="muted">go2rtc RTSP: <code>{{ $cam.RTSPURL }}</code></div>
+                    {{ end }}
+                    <div class="actions-inline">
+                        <button type="button" class="btn btn-sm btn-secondary js-cam-snap">Снимок</button>
+                        <button type="button" class="btn btn-sm btn-secondary js-cam-live">Live URL</button>
+                        <button type="button" class="btn btn-sm btn-secondary js-cam-archive-toggle">Архив / HLS</button>
+                    </div>
+                    <img class="cam-preview js-cam-img" alt="Снимок камеры {{ $cam.Name }}">
+                    <div class="muted js-cam-output"></div>
+                    <div class="js-cam-archive-panel" style="display: none;">
+                        <div class="actions-inline" style="margin-top: 4px;">
+                            <input type="datetime-local" class="js-archive-dt" aria-label="Время архива">
+                            <button type="button" class="btn btn-sm js-archive-stream">FLV URL</button>
+                            <button type="button" class="btn btn-sm btn-success js-archive-hls">HLS</button>
+                        </div>
+                        <div class="js-archive-result" style="margin-top: 6px;"></div>
+                    </div>
                 </div>
+                {{ end }}
+            </div>
             {{ end }}
 
-            {{ if or $acc.Places.Data $acc.Cameras.Data }}
-            <details style="margin-top: 12px;">
-                <summary style="cursor: pointer; font-weight: bold;">Конфигурация Home Assistant ({{ $acc.Account.Name }})</summary>
-                <pre>rest_command:
-{{ range $place := $acc.Places.Data }}{{ range $ac := $place.Place.AccessControls }}    domru_open_door_{{ $acc.Slug }}_{{ $place.Place.ID }}_{{ $ac.ID }}:
-        url: http://{{ $.HostIP }}:{{ $.Port }}/door?placeID={{ $place.Place.ID }}&amp;accessControlID={{ $ac.ID }}&amp;accountID={{ $acc.Account.ID }}
+            <!-- Home Assistant YAML Generator (v2 + legacy compat) -->
+            {{ if or $acc.Places $acc.Cameras }}
+            <details style="margin-top: 14px;">
+                <summary>Конфигурация Home Assistant ({{ $acc.Account.Name }})</summary>
+                <div class="sub-title">v2 API, события звонка и go2rtc (рекомендуется)</div>
+<pre>rest_command:
+{{ range $place := $acc.Places }}{{ range $ac := $place.AccessControls }}{{ if $ac.Entrances }}{{ range $ent := $ac.Entrances }}  domru_v2_open_{{ $acc.Slug }}_{{ $place.ID }}_{{ $ac.ID }}_{{ $ent.ID }}:
+    url: "http://{{ $.HostIP }}:{{ $.Port }}/v2/door?placeID={{ $place.ID }}&amp;accessControlID={{ $ac.ID }}&amp;entranceID={{ $ent.ID }}&amp;accountID={{ $acc.Account.ID }}"
+    method: POST
+{{ end }}{{ else }}  domru_v2_open_{{ $acc.Slug }}_{{ $place.ID }}_{{ $ac.ID }}:
+    url: "http://{{ $.HostIP }}:{{ $.Port }}/v2/door?placeID={{ $place.ID }}&amp;accessControlID={{ $ac.ID }}&amp;accountID={{ $acc.Account.ID }}"
+    method: POST
+{{ end }}{{ end }}  domru_v2_dnd_{{ $acc.Slug }}_{{ $place.ID }}:
+    url: "http://{{ $.HostIP }}:{{ $.Port }}/v2/places/{{ $place.ID }}/dnd?accountID={{ $acc.Account.ID }}"
+    method: POST
+    content_type: "application/json"
+    payload: '{"type":"DO_NOT_DISTURB_ROOT","status": {{ "{{ status | tojson }}" }}}'
+{{ end }}  domru_v2_call_answer:
+    url: "http://{{ $.HostIP }}:{{ $.Port }}/v2/calls/answer"
+    method: POST
+  domru_v2_call_hangup:
+    url: "http://{{ $.HostIP }}:{{ $.Port }}/v2/calls/hangup"
+    method: POST
+
+automation:
+  - alias: "Домофон: уведомление о звонке ({{ $acc.Account.Name }})"
+    trigger:
+      - platform: event
+        event_type: domru_doorbell_call
+        event_data:
+          event_type: ring
+          account_id: "{{ $acc.Account.ID }}"
+    action:
+      - service: notify.notify
+        data:
+          title: "Звонок в домофон"
+          message: "{{ "{{ trigger.event.data.gate_name }}" }}"
+{{ if $acc.Cameras }}
+# go2rtc / Generic камеры (v2):
+{{ range $cam := $acc.Cameras }}# {{ $cam.Name }} ({{ $cam.SourceLabel }}):
+#   snapshot: http://{{ $.HostIP }}:{{ $.Port }}/v2/cameras/{{ $cam.ID }}/snapshot?placeID={{ $cam.PlaceID }}&amp;accountID={{ $acc.Account.ID }}
+#   stream:   http://{{ $.HostIP }}:{{ $.Port }}/v2/cameras/{{ $cam.ID }}/stream?redirect=1&amp;accountID={{ $acc.Account.ID }}{{ if $cam.RTSPURL }}
+#   go2rtc:   {{ $cam.RTSPURL }}{{ end }}
+{{ end }}{{ end }}</pre>
+
+                <div class="sub-title">Legacy v1 YAML (обратная совместимость)</div>
+<pre>rest_command:
+{{ range $place := $acc.Places }}{{ range $ac := $place.AccessControls }}    domru_open_door_{{ $acc.Slug }}_{{ $place.ID }}_{{ $ac.ID }}:
+        url: http://{{ $.HostIP }}:{{ $.Port }}/door?placeID={{ $place.ID }}&amp;accessControlID={{ $ac.ID }}&amp;accountID={{ $acc.Account.ID }}
 {{ end }}{{ end }}
 camera:
-{{ range $place := $acc.Places.Data }}{{ range $ac := $place.Place.AccessControls }}    - platform: generic
-      name: domofon_{{ $acc.Slug }}_{{ $place.Place.ID }}_{{ $ac.ID }}
-      still_image_url: http://{{ $.HostIP }}:{{ $.Port }}/snapshot?placeID={{ $place.Place.ID }}&amp;accessControlID={{ $ac.ID }}&amp;accountID={{ $acc.Account.ID }}{{ if $acc.Cameras.Data }}
-      stream_source: http://{{ $.HostIP }}:{{ $.Port }}/stream?cameraID={{ (index $acc.Cameras.Data 0).ID }}&amp;placeID={{ $place.Place.ID }}&amp;accountID={{ $acc.Account.ID }}{{ end }}
+{{ range $place := $acc.Places }}{{ range $ac := $place.AccessControls }}    - platform: generic
+      name: domofon_{{ $acc.Slug }}_{{ $place.ID }}_{{ $ac.ID }}
+      still_image_url: http://{{ $.HostIP }}:{{ $.Port }}/snapshot?placeID={{ $place.ID }}&amp;accessControlID={{ $ac.ID }}&amp;accountID={{ $acc.Account.ID }}{{ if $acc.FirstCameraID }}
+      stream_source: http://{{ $.HostIP }}:{{ $.Port }}/stream?cameraID={{ $acc.FirstCameraID }}&amp;placeID={{ $place.ID }}&amp;accountID={{ $acc.Account.ID }}{{ end }}
 {{ end }}{{ end }}</pre>
             </details>
             {{ end }}
-        </div>
+        </section>
         {{ end }}
+
+        <!-- Global Settings Panel -->
+        <section class="section-card" id="settings-section">
+            <div class="section-header">
+                <h2>Настройки интеграции</h2>
+                <div class="actions-inline">
+                    <button type="button" class="btn btn-sm btn-secondary" id="go2rtc-status-btn">Статус go2rtc</button>
+                    <button type="button" class="btn btn-sm btn-secondary" id="go2rtc-sync-btn">Синхронизировать go2rtc</button>
+                </div>
+            </div>
+            <div id="settings-feedback" class="alert"></div>
+            <form id="settings-form">
+                <div class="sub-title" style="margin-top: 0;">go2rtc</div>
+                <label class="check-row">
+                    <input type="checkbox" id="set-go2rtc-enabled" {{ if .Settings.Go2RTC.Enabled }}checked{{ end }}>
+                    Включить интеграцию go2rtc
+                </label>
+                <div class="form-grid" style="margin-top: 8px;">
+                    <div class="field">
+                        <label for="set-go2rtc-url">go2rtc Base URL</label>
+                        <input id="set-go2rtc-url" type="url" value="{{ .Settings.Go2RTC.BaseURL }}" placeholder="http://homeassistant.local:1984">
+                    </div>
+                    <div class="field">
+                        <label for="set-go2rtc-rtsp">RTSP Host (необязательно)</label>
+                        <input id="set-go2rtc-rtsp" type="text" value="{{ .Settings.Go2RTC.RTSPHost }}" placeholder="192.168.1.10:8554">
+                    </div>
+                    <div class="field">
+                        <label for="set-go2rtc-user">Логин Basic Auth</label>
+                        <input id="set-go2rtc-user" type="text" value="{{ .Settings.Go2RTC.Username }}" autocomplete="off">
+                    </div>
+                    <div class="field">
+                        <label for="set-go2rtc-pass">Пароль Basic Auth {{ if .Settings.Go2RTC.PasswordSet }}<span class="badge badge-active">задан</span>{{ end }}</label>
+                        <input id="set-go2rtc-pass" type="password" value="" placeholder="Оставьте пустым, чтобы не менять" autocomplete="new-password">
+                    </div>
+                </div>
+                <div class="actions-inline" style="margin-top: 6px;">
+                    <label class="check-row"><input type="checkbox" id="set-go2rtc-warm" {{ if .Settings.Go2RTC.KeepWarm }}checked{{ end }}> Preload (keep_warm для Frigate/NVR)</label>
+                    <label class="check-row"><input type="checkbox" id="set-go2rtc-warm-hidden" {{ if .Settings.Go2RTC.KeepWarmHidden }}checked{{ end }}> Preload скрытых камер</label>
+                </div>
+
+                <div class="sub-title">Уведомления и Webhook</div>
+                <label class="check-row">
+                    <input type="checkbox" id="set-ha-events" {{ if .Settings.Notifications.HAEventsEnabled }}checked{{ end }}>
+                    Отправлять события <code>domru_doorbell_call</code> в Home Assistant Supervisor API
+                </label>
+                <div class="form-grid" style="margin-top: 8px;">
+                    <div class="field">
+                        <label for="set-webhook-url">Webhook URL</label>
+                        <input id="set-webhook-url" type="url" value="{{ .Settings.Notifications.WebhookURL }}" placeholder="https://example.local/hook">
+                    </div>
+                    <div class="field">
+                        <label for="set-webhook-secret">Webhook HMAC Secret {{ if .Settings.Notifications.WebhookSecretSet }}<span class="badge badge-active">задан</span>{{ end }}</label>
+                        <input id="set-webhook-secret" type="password" value="" placeholder="Оставьте пустым, чтобы не менять" autocomplete="new-password">
+                    </div>
+                </div>
+
+                <div class="sub-title">Защита API (/v2/...)</div>
+                <div class="form-grid">
+                    <div class="field">
+                        <label for="set-api-key">API-ключ {{ if .Settings.APIKeySet }}<span class="badge badge-active">задан</span>{{ else }}<span class="badge badge-muted">не задан (LAN открыт)</span>{{ end }}</label>
+                        <input id="set-api-key" type="password" value="" placeholder="Новый API-ключ (пусто — без изменений)" autocomplete="new-password">
+                        <label class="check-row"><input type="checkbox" id="set-api-key-clear"> Очистить API-ключ</label>
+                    </div>
+                </div>
+
+                <div class="actions-inline" style="margin-top: 14px;">
+                    <button type="submit" class="btn">Сохранить настройки</button>
+                </div>
+            </form>
+            <div id="go2rtc-status-out" class="muted" style="margin-top: 10px;"></div>
+        </section>
     </main>
+
+    <script>
+    (function() {
+        'use strict';
+
+        // --- Ingress-aware URL & API-key helpers ---
+        const metaBase = document.querySelector('meta[name="domru-base"]');
+        const INGRESS_BASE = (function() {
+            if (metaBase && metaBase.content) {
+                return metaBase.content.replace(/\/+$/, '');
+            }
+            const p = window.location.pathname.replace(/\/+$/, '');
+            return p === '' ? '' : p;
+        })();
+
+        function apiUrl(path) {
+            return INGRESS_BASE + (path.startsWith('/') ? path : '/' + path);
+        }
+
+        function wsUrl(path) {
+            const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+            return proto + '//' + window.location.host + apiUrl(path);
+        }
+
+        const API_KEY_STORAGE = 'domru_client_api_key';
+        function getClientApiKey() {
+            try { return sessionStorage.getItem(API_KEY_STORAGE) || ''; } catch (_) { return ''; }
+        }
+        function setClientApiKey(val) {
+            try {
+                if (val) sessionStorage.setItem(API_KEY_STORAGE, val);
+                else sessionStorage.removeItem(API_KEY_STORAGE);
+            } catch (_) {}
+        }
+
+        const apiKeyInput = document.getElementById('client-apikey-input');
+        const apiKeySave = document.getElementById('client-apikey-save');
+        const apiKeyStatus = document.getElementById('client-apikey-status');
+        if (apiKeyInput && apiKeySave) {
+            if (getClientApiKey()) {
+                apiKeyStatus.textContent = 'Ключ сохранён в сессии браузера';
+            }
+            apiKeySave.addEventListener('click', function() {
+                setClientApiKey(apiKeyInput.value.trim());
+                apiKeyInput.value = '';
+                apiKeyStatus.textContent = getClientApiKey() ? 'Ключ применён' : 'Ключ очищен';
+                loadInitialCallState();
+            });
+        }
+
+        async function v2Fetch(path, opts) {
+            const options = Object.assign({}, opts || {});
+            const headers = new Headers(options.headers || {});
+            const key = getClientApiKey();
+            if (key && !headers.has('X-API-Key')) {
+                headers.set('X-API-Key', key);
+            }
+            options.headers = headers;
+            const res = await fetch(apiUrl(path), options);
+            if (res.status === 401 && apiKeyInput) {
+                apiKeyInput.focus();
+            }
+            return res;
+        }
+
+        async function readJsonSafe(res) {
+            const txt = await res.text();
+            try { return JSON.parse(txt); } catch (_) { return { error: txt || ('HTTP ' + res.status) }; }
+        }
+
+        function escHtml(s) {
+            return String(s == null ? '' : s)
+                .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        }
+
+        function formatUnix(ts) {
+            if (!ts) return '—';
+            const ms = ts > 1e12 ? ts : ts * 1000;
+            try { return new Date(ms).toLocaleString('ru-RU'); } catch (_) { return String(ts); }
+        }
+
+        // --- ITU-T G.711 u-law Web Audio Downlink Player (/v2/ws/call/downlink) ---
+        const ULAW_TABLE = (function() {
+            const tbl = new Float32Array(256);
+            for (let i = 0; i < 256; i++) {
+                const x = (~i) & 0xff;
+                const exp = (x >> 4) & 0x07;
+                const mant = x & 0x0f;
+                const mag = (((mant << 3) + 0x84) << exp) - 0x84;
+                tbl[i] = ((x & 0x80) ? -mag : mag) / 32768;
+            }
+            return tbl;
+        })();
+
+        function decodeULawBase64(b64) {
+            const bin = atob(b64);
+            const out = new Float32Array(bin.length);
+            for (let i = 0; i < bin.length; i++) {
+                out[i] = ULAW_TABLE[bin.charCodeAt(i) & 0xff];
+            }
+            return out;
+        }
+
+        function resampleLinear(samples, srcRate, dstRate) {
+            if (srcRate === dstRate || samples.length === 0) return samples;
+            const outLen = Math.max(1, Math.round(samples.length * dstRate / srcRate));
+            const out = new Float32Array(outLen);
+            const ratio = srcRate / dstRate;
+            for (let i = 0; i < outLen; i++) {
+                const pos = i * ratio;
+                const idx = Math.floor(pos);
+                const frac = pos - idx;
+                const a = samples[Math.min(idx, samples.length - 1)];
+                const b = samples[Math.min(idx + 1, samples.length - 1)];
+                out[i] = a + (b - a) * frac;
+            }
+            return out;
+        }
+
+        const downlinkPlayer = {
+            ws: null,
+            ac: null,
+            gain: null,
+            muted: false,
+            nextTime: 0,
+            nativeRateOk: true,
+            active: false,
+
+            prime: function() {
+                const Ctx = window.AudioContext || window.webkitAudioContext;
+                if (!Ctx) return;
+                if (!this.ac) {
+                    this.ac = new Ctx();
+                    this.gain = this.ac.createGain();
+                    this.gain.gain.value = this.muted ? 0 : 1;
+                    this.gain.connect(this.ac.destination);
+                }
+                if (this.ac.state === 'suspended') {
+                    this.ac.resume().catch(function() {});
+                }
+            },
+
+            setMuted: function(m) {
+                this.muted = !!m;
+                if (this.gain) this.gain.gain.value = this.muted ? 0 : 1;
+            },
+
+            start: function() {
+                if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
+                    return;
+                }
+                this.prime();
+                this.nextTime = 0;
+                this.active = true;
+                try {
+                    const ws = new WebSocket(wsUrl('/v2/ws/call/downlink'));
+                    this.ws = ws;
+                    ws.onmessage = (ev) => {
+                        let msg;
+                        try { msg = JSON.parse(ev.data); } catch (_) { return; }
+                        if (msg.ended) {
+                            this.stop();
+                            return;
+                        }
+                        if (msg.codec === 'PCMU' && typeof msg.data === 'string') {
+                            this._play(decodeULawBase64(msg.data), msg.sample_rate || 8000);
+                        }
+                    };
+                    ws.onclose = () => {
+                        if (this.ws === ws) this.ws = null;
+                        this.active = false;
+                    };
+                    ws.onerror = () => {};
+                } catch (_) {
+                    this.active = false;
+                }
+            },
+
+            _play: function(samples, sampleRate) {
+                if (!this.ac || this.ac.state !== 'running' || samples.length === 0) return;
+                const dur = samples.length / sampleRate;
+                const now = this.ac.currentTime;
+                const lead = this.nextTime - now;
+                if (lead < 0.01) {
+                    this.nextTime = now + 0.08;
+                } else if (lead > 0.25) {
+                    return;
+                }
+                let buf;
+                if (this.nativeRateOk) {
+                    try {
+                        buf = this.ac.createBuffer(1, samples.length, sampleRate);
+                        buf.getChannelData(0).set(samples);
+                    } catch (_) {
+                        this.nativeRateOk = false;
+                    }
+                }
+                if (!buf) {
+                    const resampled = resampleLinear(samples, sampleRate, this.ac.sampleRate);
+                    buf = this.ac.createBuffer(1, resampled.length, this.ac.sampleRate);
+                    buf.getChannelData(0).set(resampled);
+                }
+                const src = this.ac.createBufferSource();
+                src.buffer = buf;
+                src.connect(this.gain);
+                src.start(this.nextTime);
+                this.nextTime += dur;
+            },
+
+            stop: function() {
+                this.active = false;
+                this.nextTime = 0;
+                if (this.ws) {
+                    const w = this.ws;
+                    this.ws = null;
+                    try { w.close(); } catch (_) {}
+                }
+            }
+        };
+
+        // --- Microphone Uplink (getUserMedia -> Int16 LE PCM -> /v2/ws/call/uplink?rate=...) ---
+        const micUplink = {
+            active: false,
+            ws: null,
+            ac: null,
+            stream: null,
+            node: null,
+            src: null,
+            workletUrl: null,
+
+            start: async function(onNotice) {
+                if (this.active) return true;
+                if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                    if (onNotice) onNotice('Микрофон недоступен: откройте интерфейс по HTTPS или localhost.');
+                    return false;
+                }
+                try {
+                    const stream = await navigator.mediaDevices.getUserMedia({
+                        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+                    });
+                    const Ctx = window.AudioContext || window.webkitAudioContext;
+                    const ac = new Ctx();
+                    const rate = Math.round(ac.sampleRate || 48000);
+                    const ws = new WebSocket(wsUrl('/v2/ws/call/uplink?rate=' + encodeURIComponent(rate)));
+                    ws.binaryType = 'arraybuffer';
+
+                    this.stream = stream;
+                    this.ac = ac;
+                    this.ws = ws;
+
+                    const src = ac.createMediaStreamSource(stream);
+                    this.src = src;
+
+                    const sendInt16 = (i16) => {
+                        if (ws.readyState === WebSocket.OPEN) {
+                            ws.send(i16.buffer);
+                        }
+                    };
+
+                    if (ac.audioWorklet) {
+                        const code = 'class DomruPcmInt16 extends AudioWorkletProcessor {' +
+                            'process(inputs) {' +
+                            '  const ch = inputs[0] && inputs[0][0];' +
+                            '  if (ch && ch.length) {' +
+                            '    const i16 = new Int16Array(ch.length);' +
+                            '    for (let i = 0; i < ch.length; i++) {' +
+                            '      const s = Math.max(-1, Math.min(1, ch[i]));' +
+                            '      i16[i] = s < 0 ? s * 0x8000 : s * 0x7fff;' +
+                            '    }' +
+                            '    this.port.postMessage(i16, [i16.buffer]);' +
+                            '  }' +
+                            '  return true;' +
+                            '}' +
+                            '}' +
+                            'registerProcessor("domru-pcm-int16", DomruPcmInt16);';
+                        this.workletUrl = URL.createObjectURL(new Blob([code], { type: 'application/javascript' }));
+                        await ac.audioWorklet.addModule(this.workletUrl);
+                        const node = new AudioWorkletNode(ac, 'domru-pcm-int16', { numberOfOutputs: 0 });
+                        node.port.onmessage = (e) => sendInt16(e.data);
+                        src.connect(node);
+                        this.node = node;
+                    } else if (ac.createScriptProcessor) {
+                        const proc = ac.createScriptProcessor(2048, 1, 1);
+                        proc.onaudioprocess = (e) => {
+                            const ch = e.inputBuffer.getChannelData(0);
+                            const i16 = new Int16Array(ch.length);
+                            for (let i = 0; i < ch.length; i++) {
+                                const s = Math.max(-1, Math.min(1, ch[i]));
+                                i16[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+                            }
+                            sendInt16(i16);
+                        };
+                        src.connect(proc);
+                        proc.connect(ac.destination);
+                        this.node = proc;
+                    }
+
+                    ws.onclose = () => {
+                        if (this.ws === ws) this.stop();
+                        updateCallButtons();
+                    };
+
+                    this.active = true;
+                    if (onNotice) onNotice('');
+                    return true;
+                } catch (err) {
+                    const msg = (err && err.name === 'NotAllowedError')
+                        ? 'Доступ к микрофону запрещён в настройках браузера.'
+                        : ('Ошибка микрофона: ' + (err && err.message ? err.message : err));
+                    if (onNotice) onNotice(msg);
+                    this.stop();
+                    return false;
+                }
+            },
+
+            stop: function() {
+                this.active = false;
+                if (this.node) {
+                    try {
+                        if (this.node.port) this.node.port.onmessage = null;
+                        this.node.disconnect();
+                    } catch (_) {}
+                    this.node = null;
+                }
+                if (this.src) { try { this.src.disconnect(); } catch (_) {} this.src = null; }
+                if (this.stream) { try { this.stream.getTracks().forEach(t => t.stop()); } catch (_) {} this.stream = null; }
+                if (this.ac) { try { this.ac.close(); } catch (_) {} this.ac = null; }
+                if (this.ws) {
+                    const w = this.ws;
+                    this.ws = null;
+                    try { w.close(); } catch (_) {}
+                }
+                if (this.workletUrl) { try { URL.revokeObjectURL(this.workletUrl); } catch (_) {} this.workletUrl = null; }
+            }
+        };
+
+        // --- Live Call Overlay / Card Controller (/v2/ws + /v2/calls/state) ---
+        const callCard = document.getElementById('call-card');
+        const callGateEl = document.getElementById('call-gate-name');
+        const callMetaEl = document.getElementById('call-meta-text');
+        const callPhaseBadge = document.getElementById('call-phase-badge');
+        const callTimerEl = document.getElementById('call-timer');
+        const callSnapImg = document.getElementById('call-snapshot-img');
+        const callStagePh = document.getElementById('call-stage-placeholder');
+        const callAudioNotice = document.getElementById('call-audio-notice');
+        const callErrorNotice = document.getElementById('call-error-notice');
+        const callGo2rtcInfo = document.getElementById('call-go2rtc-info');
+        const btnAnswer = document.getElementById('call-answer-btn');
+        const btnOpen = document.getElementById('call-open-btn');
+        const btnMic = document.getElementById('call-mic-btn');
+        const btnMute = document.getElementById('call-mute-btn');
+        const btnHangup = document.getElementById('call-hangup-btn');
+        const btnDismiss = document.getElementById('call-dismiss-btn');
+
+        let callState = { phase: 'idle' };
+        let callStartedAt = 0;
+        let callTickTimer = null;
+        let callSnapTimer = null;
+        let callDismissedId = '';
+
+        const PHASE_LABELS = {
+            idle: ['Ожидание', 'badge-muted'],
+            ringing: ['Входящий вызов', 'badge-warn'],
+            connecting: ['Соединение…', 'badge-info'],
+            active: ['Разговор', 'badge-active'],
+            ended: ['Вызов завершён', 'badge-muted'],
+            error: ['Ошибка вызова', 'badge-disabled']
+        };
+
+        function setNotice(el, msg) {
+            el.textContent = msg || '';
+            el.classList.toggle('visible', !!msg);
+        }
+
+        function updateCallButtons() {
+            const ph = callState.phase || 'idle';
+            btnAnswer.disabled = !(ph === 'ringing' || ph === 'error');
+            btnOpen.disabled = !(callState.place_id && callState.access_control_id);
+            btnMic.disabled = (ph !== 'active' && ph !== 'connecting');
+            btnMic.textContent = micUplink.active ? 'Микрофон: вкл.' : 'Микрофон: выкл.';
+            btnMute.textContent = downlinkPlayer.muted ? 'Звук: выкл.' : 'Звук: вкл.';
+            btnHangup.disabled = (ph === 'idle' || ph === 'ended');
+        }
+
+        function refreshCallSnapshot() {
+            let snapPath = '';
+            const qs = [];
+            if (callState.account_id) qs.push('accountID=' + encodeURIComponent(callState.account_id));
+            qs.push('placeholder=1');
+            qs.push('_t=' + Date.now());
+            if (callState.camera_id) {
+                if (callState.place_id) qs.push('placeID=' + encodeURIComponent(callState.place_id));
+                snapPath = '/v2/cameras/' + encodeURIComponent(callState.camera_id) + '/snapshot?' + qs.join('&');
+            } else if (callState.place_id && callState.access_control_id) {
+                snapPath = '/v2/places/' + encodeURIComponent(callState.place_id) + '/accesscontrols/' + encodeURIComponent(callState.access_control_id) + '/snapshot?' + qs.join('&');
+            }
+            if (!snapPath) {
+                callSnapImg.style.display = 'none';
+                callStagePh.style.display = 'block';
+                return;
+            }
+            const key = getClientApiKey();
+            if (!key) {
+                callSnapImg.src = apiUrl(snapPath);
+                callSnapImg.style.display = 'block';
+                callStagePh.style.display = 'none';
+                return;
+            }
+            v2Fetch(snapPath).then(r => r.ok ? r.blob() : null).then(blob => {
+                if (!blob) return;
+                const old = callSnapImg.dataset.objUrl;
+                const u = URL.createObjectURL(blob);
+                callSnapImg.src = u;
+                callSnapImg.dataset.objUrl = u;
+                callSnapImg.style.display = 'block';
+                callStagePh.style.display = 'none';
+                if (old) URL.revokeObjectURL(old);
+            }).catch(function() {});
+        }
+
+        function stopCallTimers() {
+            if (callTickTimer) { clearInterval(callTickTimer); callTickTimer = null; }
+            if (callSnapTimer) { clearInterval(callSnapTimer); callSnapTimer = null; }
+        }
+
+        function applyCallState(next) {
+            const prevPhase = callState.phase || 'idle';
+            const prevCallId = callState.call_id || '';
+            const phase = next.phase || (next.event_type === 'ring' ? 'ringing' : next.event_type) || 'idle';
+            callState = Object.assign({}, callState, next, { phase: phase });
+
+            if (phase === 'idle') {
+                stopCallTimers();
+                downlinkPlayer.stop();
+                micUplink.stop();
+                callCard.classList.remove('visible');
+                setNotice(callAudioNotice, '');
+                setNotice(callErrorNotice, '');
+                return;
+            }
+
+            if (callState.call_id && callState.call_id === callDismissedId && phase !== 'active') {
+                return;
+            }
+            if (callState.call_id && callState.call_id !== prevCallId) {
+                callDismissedId = '';
+                setNotice(callErrorNotice, '');
+            }
+
+            callCard.className = 'call-card visible phase-' + phase;
+            callGateEl.textContent = callState.gate_name || 'Входящий вызов домофона';
+            const metaParts = [];
+            if (callState.apartment) metaParts.push('Кв. ' + callState.apartment);
+            if (callState.place_id) metaParts.push('Адрес #' + callState.place_id);
+            if (callState.call_id) metaParts.push('ID: ' + callState.call_id);
+            callMetaEl.textContent = metaParts.join(' · ');
+
+            const pl = PHASE_LABELS[phase] || PHASE_LABELS.idle;
+            callPhaseBadge.textContent = pl[0];
+            callPhaseBadge.className = 'badge ' + pl[1];
+
+            callGo2rtcInfo.textContent = callState.go2rtc_stream ? ('go2rtc: ' + callState.go2rtc_stream) : '';
+
+            if (phase === 'ringing' || phase === 'connecting' || phase === 'active') {
+                if (prevPhase !== phase) {
+                    callStartedAt = Date.now();
+                }
+                if (!callTickTimer) {
+                    callTickTimer = setInterval(function() {
+                        const sec = Math.max(0, Math.floor((Date.now() - callStartedAt) / 1000));
+                        const mm = String(Math.floor(sec / 60)).padStart(2, '0');
+                        const ss = String(sec % 60).padStart(2, '0');
+                        callTimerEl.textContent = mm + ':' + ss;
+                    }, 1000);
+                }
+                if (!callSnapTimer) {
+                    refreshCallSnapshot();
+                    callSnapTimer = setInterval(refreshCallSnapshot, 1500);
+                }
+            } else {
+                stopCallTimers();
+            }
+
+            if (phase === 'active') {
+                downlinkPlayer.start();
+            } else if (phase === 'ended' || phase === 'error') {
+                downlinkPlayer.stop();
+                micUplink.stop();
+                if (callState.error) setNotice(callErrorNotice, callState.error);
+            }
+
+            updateCallButtons();
+        }
+
+        btnAnswer.addEventListener('click', async function() {
+            downlinkPlayer.prime();
+            setNotice(callErrorNotice, '');
+            const path = callState.call_id
+                ? '/v2/calls/' + encodeURIComponent(callState.call_id) + '/answer'
+                : '/v2/calls/answer';
+            const res = await v2Fetch(path, { method: 'POST' });
+            const data = await readJsonSafe(res);
+            if (!res.ok) {
+                setNotice(callErrorNotice, 'Не удалось ответить: ' + (data.error || res.status));
+            } else {
+                applyCallState(data);
+            }
+        });
+
+        btnHangup.addEventListener('click', async function() {
+            downlinkPlayer.stop();
+            micUplink.stop();
+            const path = callState.call_id
+                ? '/v2/calls/' + encodeURIComponent(callState.call_id) + '/hangup'
+                : '/v2/calls/hangup';
+            const res = await v2Fetch(path, { method: 'POST' });
+            const data = await readJsonSafe(res);
+            if (res.ok) applyCallState(data);
+            else setNotice(callErrorNotice, 'Ошибка завершения: ' + (data.error || res.status));
+        });
+
+        btnOpen.addEventListener('click', async function() {
+            if (!callState.place_id || !callState.access_control_id) return;
+            const qs = callState.account_id ? ('?accountID=' + encodeURIComponent(callState.account_id)) : '';
+            const res = await v2Fetch('/v2/door' + qs, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ place_id: callState.place_id, access_control_id: callState.access_control_id })
+            });
+            if (!res.ok) {
+                const data = await readJsonSafe(res);
+                setNotice(callErrorNotice, 'Не удалось открыть дверь: ' + (data.error || res.status));
+            }
+        });
+
+        btnMute.addEventListener('click', function() {
+            downlinkPlayer.prime();
+            downlinkPlayer.setMuted(!downlinkPlayer.muted);
+            updateCallButtons();
+        });
+
+        btnMic.addEventListener('click', async function() {
+            if (micUplink.active) {
+                micUplink.stop();
+                setNotice(callAudioNotice, '');
+            } else {
+                await micUplink.start(function(msg) { setNotice(callAudioNotice, msg); });
+            }
+            updateCallButtons();
+        });
+
+        btnDismiss.addEventListener('click', function() {
+            callDismissedId = callState.call_id || 'dismissed';
+            callCard.classList.remove('visible');
+        });
+
+        async function loadInitialCallState() {
+            try {
+                const res = await v2Fetch('/v2/calls/state');
+                if (res.ok) {
+                    const data = await res.json();
+                    if (data && data.phase && data.phase !== 'idle') {
+                        applyCallState(data);
+                    }
+                }
+            } catch (_) {}
+        }
+
+        // --- Realtime Event WebSocket (/v2/ws) ---
+        const wsPill = document.getElementById('ws-status-pill');
+        let wsBackoff = 1500;
+        function connectEventWS() {
+            let ws;
+            try {
+                ws = new WebSocket(wsUrl('/v2/ws'));
+            } catch (_) {
+                return;
+            }
+            ws.onopen = function() {
+                wsBackoff = 1500;
+                wsPill.textContent = 'WS: онлайн';
+                wsPill.className = 'badge badge-active';
+            };
+            ws.onmessage = function(ev) {
+                try {
+                    const msg = JSON.parse(ev.data);
+                    if (msg && msg.event_type) {
+                        applyCallState(msg);
+                    }
+                } catch (_) {}
+            };
+            ws.onclose = function() {
+                wsPill.textContent = 'WS: переподкл.';
+                wsPill.className = 'badge badge-warn';
+                setTimeout(connectEventWS, wsBackoff);
+                wsBackoff = Math.min(wsBackoff * 2, 15000);
+            };
+            ws.onerror = function() {
+                try { ws.close(); } catch (_) {}
+            };
+        }
+
+        loadInitialCallState();
+        connectEventWS();
+
+        // --- Door Open, Temporal Code, DND, Guest Access, Cameras, Events ---
+        document.addEventListener('click', async function(ev) {
+            const target = ev.target;
+            if (!(target instanceof HTMLElement)) return;
+
+            // Open door (v2 multi-entrance or legacy)
+            if (target.classList.contains('js-open-door')) {
+                const accId = target.dataset.accountId || '';
+                const placeId = target.dataset.placeId || '';
+                const acId = target.dataset.acId || '';
+                const entId = target.dataset.entranceId || '';
+                const isLegacy = target.dataset.legacy === '1';
+                const origText = target.textContent;
+                target.disabled = true;
+                target.textContent = 'Открываю…';
+                try {
+                    let res;
+                    if (isLegacy) {
+                        res = await fetch(apiUrl('/door?placeID=' + encodeURIComponent(placeId) + '&accessControlID=' + encodeURIComponent(acId) + '&accountID=' + encodeURIComponent(accId)));
+                    } else {
+                        const qs = accId ? ('?accountID=' + encodeURIComponent(accId)) : '';
+                        const body = { place_id: placeId, access_control_id: acId };
+                        if (entId) body.entrance_id = entId;
+                        res = await v2Fetch('/v2/door' + qs, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify(body)
+                        });
+                    }
+                    target.textContent = res.ok ? 'Открыто ✓' : ('Ошибка ' + res.status);
+                } catch (_) {
+                    target.textContent = 'Ошибка сети';
+                }
+                setTimeout(function() { target.textContent = origText; target.disabled = false; }, 2200);
+                return;
+            }
+
+            // On-demand Emergency Temporal Code
+            if (target.classList.contains('js-temporal-code')) {
+                const accId = target.dataset.accountId || '';
+                const placeId = target.dataset.placeId || '';
+                const acId = target.dataset.acId || '';
+                const box = document.getElementById('tcode-' + accId + '-' + acId);
+                if (!box) return;
+                const valEl = box.querySelector('.js-code-val');
+                target.disabled = true;
+                try {
+                    const res = await v2Fetch('/v2/accesscontrols/' + encodeURIComponent(acId) + '/temporal-code?placeID=' + encodeURIComponent(placeId) + '&accountID=' + encodeURIComponent(accId));
+                    const data = await readJsonSafe(res);
+                    if (res.ok && data.code) {
+                        valEl.textContent = 'Код: ' + data.code;
+                    } else {
+                        valEl.textContent = res.status === 404 ? 'Аварийный код недоступен для этой двери' : ('Ошибка: ' + (data.error || res.status));
+                    }
+                    box.classList.add('visible');
+                } catch (_) {
+                    valEl.textContent = 'Ошибка сети';
+                    box.classList.add('visible');
+                } finally {
+                    target.disabled = false;
+                }
+                return;
+            }
+
+            if (target.classList.contains('js-code-hide')) {
+                const box = target.closest('.code-box');
+                if (box) {
+                    const valEl = box.querySelector('.js-code-val');
+                    if (valEl) valEl.textContent = '';
+                    box.classList.remove('visible');
+                }
+                return;
+            }
+
+            // Refresh DND
+            if (target.classList.contains('js-dnd-refresh')) {
+                const box = target.closest('[data-dnd-box]');
+                if (!box) return;
+                await loadDND(box, target.dataset.accountId, target.dataset.placeId);
+                return;
+            }
+
+            // Create Home Invite
+            if (target.classList.contains('js-create-invite')) {
+                const box = target.closest('[data-guest-box]');
+                const out = box ? box.querySelector('.js-invite-result') : null;
+                if (!out) return;
+                target.disabled = true;
+                out.innerHTML = '<span class="muted">Создание приглашения…</span>';
+                try {
+                    const res = await v2Fetch('/v2/places/' + encodeURIComponent(target.dataset.placeId) + '/invite?accountID=' + encodeURIComponent(target.dataset.accountId), { method: 'POST' });
+                    const data = await readJsonSafe(res);
+                    if (res.ok && (data.link || data.message)) {
+                        const text = data.message || data.link;
+                        out.innerHTML = '<div class="alert alert-success"><div><strong>Ссылка-приглашение:</strong></div><div class="mono" style="margin:4px 0;word-break:break-all;">' + escHtml(text) + '</div><button type="button" class="btn btn-sm btn-secondary js-copy-text" data-copy="' + escHtml(text) + '">Копировать</button></div>';
+                    } else {
+                        out.innerHTML = '<div class="alert alert-danger">Ошибка: ' + escHtml(data.message || data.error || res.status) + '</div>';
+                    }
+                } catch (_) {
+                    out.innerHTML = '<div class="alert alert-danger">Ошибка сети</div>';
+                } finally {
+                    target.disabled = false;
+                }
+                return;
+            }
+
+            // Load Temporary Passes meta + list
+            if (target.classList.contains('js-load-passes')) {
+                const box = target.closest('[data-guest-box]');
+                if (!box) return;
+                await loadTempPasses(box, target.dataset.accountId, target.dataset.placeId);
+                return;
+            }
+
+            // Create Temporary Pass
+            if (target.classList.contains('js-create-pass')) {
+                const box = target.closest('[data-guest-box]');
+                if (!box) return;
+                await createTempPass(box, target.dataset.accountId, target.dataset.placeId);
+                return;
+            }
+
+            // Revoke Temporary Pass
+            if (target.classList.contains('js-revoke-pass')) {
+                const box = target.closest('[data-guest-box]');
+                if (!box) return;
+                const passId = target.dataset.passId;
+                target.disabled = true;
+                const res = await v2Fetch('/v2/places/' + encodeURIComponent(target.dataset.placeId) + '/temp-passes/' + encodeURIComponent(passId) + '?accountID=' + encodeURIComponent(target.dataset.accountId), { method: 'DELETE' });
+                if (res.ok) {
+                    await loadTempPasses(box, target.dataset.accountId, target.dataset.placeId);
+                } else {
+                    target.disabled = false;
+                }
+                return;
+            }
+
+            // Copy helper
+            if (target.classList.contains('js-copy-text')) {
+                const txt = target.dataset.copy || '';
+                if (navigator.clipboard && txt) {
+                    navigator.clipboard.writeText(txt).then(function() {
+                        target.textContent = 'Скопировано ✓';
+                    }).catch(function() {});
+                }
+                return;
+            }
+
+            // Events pagination
+            if (target.classList.contains('js-events-load') || target.classList.contains('js-events-prev') || target.classList.contains('js-events-next')) {
+                const box = target.closest('[data-events-box]');
+                if (!box) return;
+                const page = parseInt(target.dataset.page || '0', 10) || 0;
+                await loadEventsPage(box, target.dataset.accountId, target.dataset.placeId, page);
+                return;
+            }
+
+            // Inline MP4 Clip playback
+            if (target.classList.contains('js-play-clip')) {
+                const box = target.closest('[data-events-box]');
+                const container = box ? box.querySelector('.js-clip-container') : null;
+                if (!container) return;
+                const eventId = target.dataset.eventId;
+                const placeId = target.dataset.placeId;
+                const accId = target.dataset.accountId;
+                const clipPath = '/v2/events/' + encodeURIComponent(eventId) + '/download?placeID=' + encodeURIComponent(placeId) + '&accountID=' + encodeURIComponent(accId);
+                const key = getClientApiKey();
+                if (!key) {
+                    container.innerHTML = '<div style="margin-top:8px;"><div class="muted">Клип события ' + escHtml(eventId) + ':</div><video class="video-player" controls preload="metadata" src="' + escHtml(apiUrl(clipPath)) + '"></video></div>';
+                } else {
+                    container.innerHTML = '<div class="muted" style="margin-top:8px;">Загрузка клипа…</div>';
+                    const res = await v2Fetch(clipPath);
+                    if (res.ok) {
+                        const blob = await res.blob();
+                        const objUrl = URL.createObjectURL(blob);
+                        container.innerHTML = '<div style="margin-top:8px;"><div class="muted">Клип события ' + escHtml(eventId) + ':</div><video class="video-player" controls src="' + escHtml(objUrl) + '"></video></div>';
+                    } else {
+                        const err = await readJsonSafe(res);
+                        container.innerHTML = '<div class="alert alert-danger" style="margin-top:8px;">Клип недоступен: ' + escHtml(err.error || res.status) + '</div>';
+                    }
+                }
+                return;
+            }
+
+            // Camera actions (snapshot, live stream, archive/HLS)
+            const camCard = target.closest('.cam-card');
+            if (camCard) {
+                const camId = camCard.dataset.cameraId;
+                const placeId = camCard.dataset.placeId || '';
+                const accId = camCard.dataset.accountId || '';
+                const outEl = camCard.querySelector('.js-cam-output');
+
+                if (target.classList.contains('js-cam-snap')) {
+                    const img = camCard.querySelector('.js-cam-img');
+                    const snapPath = '/v2/cameras/' + encodeURIComponent(camId) + '/snapshot?placeID=' + encodeURIComponent(placeId) + '&accountID=' + encodeURIComponent(accId) + '&placeholder=1&_t=' + Date.now();
+                    const key = getClientApiKey();
+                    if (!key) {
+                        img.src = apiUrl(snapPath);
+                        img.classList.add('visible');
+                    } else {
+                        const res = await v2Fetch(snapPath);
+                        if (res.ok) {
+                            const blob = await res.blob();
+                            img.src = URL.createObjectURL(blob);
+                            img.classList.add('visible');
+                        }
+                    }
+                    return;
+                }
+
+                if (target.classList.contains('js-cam-live')) {
+                    outEl.textContent = 'Получение ссылки потока…';
+                    const res = await v2Fetch('/v2/cameras/' + encodeURIComponent(camId) + '/stream?placeID=' + encodeURIComponent(placeId) + '&accountID=' + encodeURIComponent(accId));
+                    const data = await readJsonSafe(res);
+                    if (res.ok && data.url) {
+                        outEl.innerHTML = 'Live: <a href="' + escHtml(data.url) + '" target="_blank" rel="noopener">Открыть поток</a>' +
+                            (data.rtsp_url ? (' · RTSP: <code>' + escHtml(data.rtsp_url) + '</code>') : '');
+                    } else {
+                        outEl.textContent = 'Ошибка потока: ' + (data.message || data.error || res.status);
+                    }
+                    return;
+                }
+
+                if (target.classList.contains('js-cam-archive-toggle')) {
+                    const panel = camCard.querySelector('.js-cam-archive-panel');
+                    const dtInput = camCard.querySelector('.js-archive-dt');
+                    if (panel) {
+                        const show = panel.style.display === 'none';
+                        panel.style.display = show ? 'block' : 'none';
+                        if (show && dtInput && !dtInput.value) {
+                            const d = new Date(Date.now() - 3600 * 1000);
+                            const pad = n => String(n).padStart(2, '0');
+                            dtInput.value = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+                        }
+                    }
+                    return;
+                }
+
+                if (target.classList.contains('js-archive-stream') || target.classList.contains('js-archive-hls')) {
+                    const dtInput = camCard.querySelector('.js-archive-dt');
+                    const resBox = camCard.querySelector('.js-archive-result');
+                    const ts = dtInput && dtInput.value ? Math.floor(new Date(dtInput.value).getTime() / 1000) : Math.floor((Date.now() - 3600 * 1000) / 1000);
+                    const tz = -new Date().getTimezoneOffset() * 60;
+                    if (target.classList.contains('js-archive-stream')) {
+                        resBox.textContent = 'Запрос архивного потока…';
+                        const res = await v2Fetch('/v2/cameras/' + encodeURIComponent(camId) + '/archive/stream?ts=' + ts + '&tz=' + tz + '&placeID=' + encodeURIComponent(placeId) + '&accountID=' + encodeURIComponent(accId));
+                        const data = await readJsonSafe(res);
+                        if (res.ok && data.url) {
+                            resBox.innerHTML = 'Архив FLV: <a href="' + escHtml(data.url) + '" target="_blank" rel="noopener">Открыть поток</a>';
+                        } else {
+                            resBox.innerHTML = '<span style="color:var(--danger);">' + escHtml(data.message || data.error || ('HTTP ' + res.status)) + '</span>';
+                        }
+                    } else {
+                        resBox.textContent = 'Запуск HLS-сессии…';
+                        const res = await v2Fetch('/v2/cameras/' + encodeURIComponent(camId) + '/archive/hls?placeID=' + encodeURIComponent(placeId) + '&accountID=' + encodeURIComponent(accId), {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ ts: ts, tz: tz, place_id: placeId })
+                        });
+                        const data = await readJsonSafe(res);
+                        if (res.ok && data.playlist_url) {
+                            const fullHls = apiUrl(data.playlist_url);
+                            resBox.innerHTML = '<div class="actions-inline"><a href="' + escHtml(fullHls) + '" target="_blank" rel="noopener">Плейлист m3u8</a>' +
+                                '<button type="button" class="btn btn-sm btn-secondary js-hls-stop" data-session-id="' + escHtml(data.session_id) + '">Остановить HLS</button></div>' +
+                                '<video class="video-player" controls src="' + escHtml(fullHls) + '"></video>';
+                        } else {
+                            resBox.innerHTML = '<span style="color:var(--danger);">' + escHtml(data.message || data.error || ('HTTP ' + res.status)) + '</span>';
+                        }
+                    }
+                    return;
+                }
+
+                if (target.classList.contains('js-hls-stop')) {
+                    const sid = target.dataset.sessionId;
+                    if (sid) {
+                        await v2Fetch('/v2/cameras/' + encodeURIComponent(camId) + '/archive/hls/' + encodeURIComponent(sid), { method: 'DELETE' });
+                        const resBox = camCard.querySelector('.js-archive-result');
+                        if (resBox) resBox.textContent = 'HLS-сессия остановлена';
+                    }
+                    return;
+                }
+            }
+        });
+
+        // --- DND Toggle Handler ---
+        document.addEventListener('change', async function(ev) {
+            const target = ev.target;
+            if (!(target instanceof HTMLInputElement) || !target.classList.contains('js-dnd-toggle')) return;
+            const box = target.closest('[data-dnd-box]');
+            const statusEl = box ? box.querySelector('.js-dnd-status') : null;
+            const accId = target.dataset.accountId;
+            const placeId = target.dataset.placeId;
+            const dndType = target.dataset.dndType;
+            const nextStatus = target.checked;
+
+            target.disabled = true;
+            if (statusEl) statusEl.textContent = 'Сохранение…';
+            try {
+                const res = await v2Fetch('/v2/places/' + encodeURIComponent(placeId) + '/dnd?accountID=' + encodeURIComponent(accId), {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ type: dndType, status: nextStatus })
+                });
+                const data = await readJsonSafe(res);
+                if (res.ok && Array.isArray(data.do_not_disturb)) {
+                    renderDNDItems(box, accId, placeId, data.do_not_disturb);
+                    if (statusEl) statusEl.textContent = 'Обновлено ✓';
+                } else {
+                    target.checked = !nextStatus;
+                    target.disabled = false;
+                    if (statusEl) statusEl.textContent = 'Ошибка: ' + (data.error || res.status);
+                }
+            } catch (_) {
+                target.checked = !nextStatus;
+                target.disabled = false;
+                if (statusEl) statusEl.textContent = 'Ошибка сети';
+            }
+        });
+
+        function renderDNDItems(box, accId, placeId, items) {
+            const listEl = box.querySelector('.js-dnd-list');
+            if (!listEl) return;
+            const rootItem = items.find(it => it.type === 'DO_NOT_DISTURB_ROOT');
+            const rootOn = rootItem ? !!rootItem.status : true;
+            if (!items.length) {
+                listEl.innerHTML = '<div class="muted">Нет настроек DND</div>';
+                return;
+            }
+            listEl.innerHTML = items.map(it => {
+                const isRoot = it.type === 'DO_NOT_DISTURB_ROOT';
+                const disabled = (!isRoot && !rootOn) ? 'disabled' : '';
+                const checked = it.status ? 'checked' : '';
+                const name = it.name || it.type;
+                const hint = it.hint ? ('<div class="dnd-hint">' + escHtml(it.hint) + '</div>') : '';
+                return '<label class="dnd-item ' + (isRoot ? '' : 'dependent') + '"><span><strong>' + escHtml(name) + '</strong>' + hint + '</span>' +
+                    '<input type="checkbox" class="js-dnd-toggle" data-account-id="' + escHtml(accId) + '" data-place-id="' + escHtml(placeId) + '" data-dnd-type="' + escHtml(it.type) + '" data-is-root="' + (isRoot ? '1' : '0') + '" ' + checked + ' ' + disabled + '></label>';
+            }).join('');
+        }
+
+        async function loadDND(box, accId, placeId) {
+            const statusEl = box.querySelector('.js-dnd-status');
+            if (statusEl) statusEl.textContent = 'Загрузка…';
+            try {
+                const res = await v2Fetch('/v2/places/' + encodeURIComponent(placeId) + '/dnd?accountID=' + encodeURIComponent(accId));
+                const data = await readJsonSafe(res);
+                if (res.ok && Array.isArray(data.do_not_disturb)) {
+                    renderDNDItems(box, accId, placeId, data.do_not_disturb);
+                    if (statusEl) statusEl.textContent = '';
+                } else if (statusEl) {
+                    statusEl.textContent = 'Ошибка DND: ' + (data.error || res.status);
+                }
+            } catch (_) {
+                if (statusEl) statusEl.textContent = 'Ошибка сети';
+            }
+        }
+
+        async function loadTempPasses(box, accId, placeId) {
+            const panel = box.querySelector('.js-passes-panel');
+            const ttlSel = box.querySelector('.js-pass-ttl');
+            const ctrlBox = box.querySelector('.js-pass-controls');
+            const listBox = box.querySelector('.js-pass-list');
+            panel.style.display = 'block';
+            listBox.innerHTML = '<span class="muted">Загрузка пропусков…</span>';
+
+            try {
+                const [metaRes, listRes] = await Promise.all([
+                    v2Fetch('/v2/places/' + encodeURIComponent(placeId) + '/temp-passes/meta?accountID=' + encodeURIComponent(accId)),
+                    v2Fetch('/v2/places/' + encodeURIComponent(placeId) + '/temp-passes?accountID=' + encodeURIComponent(accId))
+                ]);
+                if (metaRes.status === 404 || listRes.status === 404) {
+                    listBox.innerHTML = '<div class="alert alert-warn">Сервис временных пропусков не подключён для этого адреса.</div>';
+                    return;
+                }
+                const meta = await readJsonSafe(metaRes);
+                const list = await readJsonSafe(listRes);
+                if (metaRes.ok) {
+                    const ttls = Array.isArray(meta.ttls) ? meta.ttls : [];
+                    ttlSel.innerHTML = ttls.map(t => '<option value="' + escHtml(t) + '">' + escHtml(t) + ' мин</option>').join('');
+                    const controls = Array.isArray(meta.access_controls) ? meta.access_controls : [];
+                    ctrlBox.innerHTML = controls.map(c => '<label class="check-row"><input type="checkbox" class="js-pass-ac" value="' + escHtml(c.id) + '" checked> ' + escHtml(c.name || ('Дверь #' + c.id)) + '</label>').join('');
+                }
+                const passes = Array.isArray(list.data) ? list.data : [];
+                if (!passes.length) {
+                    listBox.innerHTML = '<div class="muted">Активных пропусков нет.</div>';
+                } else {
+                    listBox.innerHTML = passes.map(p => {
+                        const cnt = p.openCount ? (' · открытий: ' + p.openCount.left + '/' + p.openCount.max) : '';
+                        return '<div class="dnd-item"><span><strong>#' + escHtml(p.id) + '</strong> ' + escHtml(p.status || '') +
+                            '<div class="muted">до ' + escHtml(p.expiredAt || '—') + cnt + '</div></span>' +
+                            '<button type="button" class="btn btn-sm btn-danger js-revoke-pass" data-account-id="' + escHtml(accId) + '" data-place-id="' + escHtml(placeId) + '" data-pass-id="' + escHtml(p.id) + '">Отозвать</button></div>';
+                    }).join('');
+                }
+            } catch (_) {
+                listBox.innerHTML = '<div class="alert alert-danger">Ошибка загрузки пропусков</div>';
+            }
+        }
+
+        async function createTempPass(box, accId, placeId) {
+            const ttlSel = box.querySelector('.js-pass-ttl');
+            const createdBox = box.querySelector('.js-pass-created');
+            const ttl = parseInt(ttlSel ? ttlSel.value : '0', 10) || 0;
+            const acIds = Array.from(box.querySelectorAll('.js-pass-ac:checked')).map(el => parseInt(el.value, 10)).filter(n => n > 0);
+            createdBox.innerHTML = '<span class="muted">Создание пропуска…</span>';
+            try {
+                const res = await v2Fetch('/v2/places/' + encodeURIComponent(placeId) + '/temp-passes?accountID=' + encodeURIComponent(accId), {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ ttl: ttl, access_control_ids: acIds })
+                });
+                const data = await readJsonSafe(res);
+                if (res.ok) {
+                    const msg = data.sharedLinkMessage || ('Пропуск #' + data.id + ' создан');
+                    createdBox.innerHTML = '<div class="alert alert-success"><div><strong>Временный пропуск (показывается один раз):</strong></div><div class="mono" style="margin:4px 0;word-break:break-all;">' + escHtml(msg) + '</div><button type="button" class="btn btn-sm btn-secondary js-copy-text" data-copy="' + escHtml(msg) + '">Копировать</button></div>';
+                    await loadTempPasses(box, accId, placeId);
+                } else {
+                    createdBox.innerHTML = '<div class="alert alert-danger">Ошибка: ' + escHtml(data.message || data.error || res.status) + '</div>';
+                }
+            } catch (_) {
+                createdBox.innerHTML = '<div class="alert alert-danger">Ошибка сети</div>';
+            }
+        }
+
+        async function loadEventsPage(box, accId, placeId, page) {
+            const bodyEl = box.querySelector('.js-events-body');
+            const prevBtn = box.querySelector('.js-events-prev');
+            const nextBtn = box.querySelector('.js-events-next');
+            const pageEl = box.querySelector('.js-events-page');
+            bodyEl.innerHTML = '<span class="muted">Загрузка событий…</span>';
+            try {
+                const res = await v2Fetch('/v2/events?placeID=' + encodeURIComponent(placeId) + '&page=' + encodeURIComponent(page) + '&accountID=' + encodeURIComponent(accId));
+                const data = await readJsonSafe(res);
+                if (!res.ok) {
+                    bodyEl.innerHTML = '<div class="alert alert-danger">Ошибка: ' + escHtml(data.error || res.status) + '</div>';
+                    return;
+                }
+                const events = Array.isArray(data.events) ? data.events : [];
+                const num = typeof data.number === 'number' ? data.number : page;
+                prevBtn.disabled = num <= 0;
+                prevBtn.dataset.page = String(Math.max(0, num - 1));
+                nextBtn.disabled = !!data.last || events.length === 0;
+                nextBtn.dataset.page = String(num + 1);
+                pageEl.textContent = 'Стр. ' + (num + 1);
+
+                if (!events.length) {
+                    bodyEl.innerHTML = '<div class="muted">Событий не найдено.</div>';
+                    return;
+                }
+                bodyEl.innerHTML = '<div class="table-wrap"><table class="events-table"><thead><tr><th>Время</th><th>Событие</th><th>Источник</th><th>Клип</th></tr></thead><tbody>' +
+                    events.map(ev => '<tr><td>' + escHtml(formatUnix(ev.timestamp)) + '</td><td><strong>' + escHtml(ev.event_type) + '</strong></td><td class="muted">' + escHtml((ev.source_type || '') + ' ' + (ev.source_id || '')) + '</td><td><button type="button" class="btn btn-sm btn-secondary js-play-clip" data-account-id="' + escHtml(accId) + '" data-place-id="' + escHtml(placeId) + '" data-event-id="' + escHtml(ev.id) + '">▶ Клип MP4</button></td></tr>').join('') +
+                    '</tbody></table></div>';
+            } catch (_) {
+                bodyEl.innerHTML = '<div class="alert alert-danger">Ошибка загрузки событий</div>';
+            }
+        }
+
+        // --- Global Settings Form (/v2/settings, /v2/go2rtc/status, /v2/go2rtc/sync) ---
+        const settingsForm = document.getElementById('settings-form');
+        const settingsFeedback = document.getElementById('settings-feedback');
+        if (settingsForm) {
+            settingsForm.addEventListener('submit', async function(ev) {
+                ev.preventDefault();
+                settingsFeedback.className = 'alert alert-info';
+                settingsFeedback.textContent = 'Сохранение настроек…';
+
+                const payload = {
+                    go2rtc: {
+                        enabled: document.getElementById('set-go2rtc-enabled').checked,
+                        base_url: document.getElementById('set-go2rtc-url').value.trim(),
+                        rtsp_host: document.getElementById('set-go2rtc-rtsp').value.trim(),
+                        username: document.getElementById('set-go2rtc-user').value.trim(),
+                        keep_warm: document.getElementById('set-go2rtc-warm').checked,
+                        keep_warm_hidden: document.getElementById('set-go2rtc-warm-hidden').checked
+                    },
+                    notifications: {
+                        ha_events_enabled: document.getElementById('set-ha-events').checked,
+                        webhook_url: document.getElementById('set-webhook-url').value.trim()
+                    }
+                };
+                const g2Pass = document.getElementById('set-go2rtc-pass').value;
+                if (g2Pass !== '') payload.go2rtc.password = g2Pass;
+
+                const whSecret = document.getElementById('set-webhook-secret').value;
+                if (whSecret !== '') payload.notifications.webhook_secret = whSecret;
+
+                const clearKey = document.getElementById('set-api-key-clear').checked;
+                const newKey = document.getElementById('set-api-key').value.trim();
+                if (clearKey) payload.api_key = '';
+                else if (newKey !== '') payload.api_key = newKey;
+
+                try {
+                    const res = await v2Fetch('/v2/settings', {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+                    const data = await readJsonSafe(res);
+                    if (res.ok) {
+                        if (newKey) setClientApiKey(newKey);
+                        if (clearKey) setClientApiKey('');
+                        document.getElementById('set-go2rtc-pass').value = '';
+                        document.getElementById('set-webhook-secret').value = '';
+                        document.getElementById('set-api-key').value = '';
+                        document.getElementById('set-api-key-clear').checked = false;
+                        settingsFeedback.className = 'alert alert-success';
+                        settingsFeedback.textContent = 'Настройки сохранены и применены.';
+                    } else {
+                        settingsFeedback.className = 'alert alert-danger';
+                        settingsFeedback.textContent = 'Ошибка сохранения: ' + (data.error || res.status);
+                    }
+                } catch (_) {
+                    settingsFeedback.className = 'alert alert-danger';
+                    settingsFeedback.textContent = 'Ошибка сети при сохранении настроек.';
+                }
+            });
+        }
+
+        const go2rtcOut = document.getElementById('go2rtc-status-out');
+        const go2rtcStatusBtn = document.getElementById('go2rtc-status-btn');
+        const go2rtcSyncBtn = document.getElementById('go2rtc-sync-btn');
+        if (go2rtcStatusBtn && go2rtcOut) {
+            go2rtcStatusBtn.addEventListener('click', async function() {
+                go2rtcOut.textContent = 'Проверка статуса go2rtc…';
+                const res = await v2Fetch('/v2/go2rtc/status');
+                const data = await readJsonSafe(res);
+                go2rtcOut.innerHTML = res.ok
+                    ? ('go2rtc: ' + (data.enabled ? 'включён' : 'выключен') + ', потоков: ' + (Array.isArray(data.streams) ? data.streams.length : 0))
+                    : ('Ошибка: ' + escHtml(data.error || res.status));
+            });
+        }
+        if (go2rtcSyncBtn && go2rtcOut) {
+            go2rtcSyncBtn.addEventListener('click', async function() {
+                go2rtcOut.textContent = 'Синхронизация камер с go2rtc…';
+                const res = await v2Fetch('/v2/go2rtc/sync', { method: 'POST' });
+                const data = await readJsonSafe(res);
+                go2rtcOut.innerHTML = res.ok
+                    ? ('Синхронизация завершена, потоков: ' + (Array.isArray(data.streams) ? data.streams.length : 0))
+                    : ('Ошибка синхронизации: ' + escHtml(data.error || res.status));
+            });
+        }
+    })();
+    </script>
 </body>
 </html>

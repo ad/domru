@@ -3,167 +3,114 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Domru</title>
-    <style type="text/css">
-html, body { height: 100%; background: white }
-body {
-    display: flex; flex-flow: row nowrap; justify-content: center; align-items: center; text-align:center;
-
-    font:1.5em/2em, cursive;
-    font-family: Arial, Helvetica, sans-serif;
-    color:#5b5983;
-}
-
-.group {
-    position: relative;
-    padding: 10px;
-}
-
-input {
-  font-size: 16px;
-  padding: 10px;
-  display: block;
-  width: 300px;
-  border: none;
-  border-bottom: 1px solid #ccc;
-}
-
-input:focus {
-  outline: none;
-}
-
-::-webkit-input-placeholder {color: transparent}
-:-moz-placeholder {color: transparent}
-::-moz-placeholder {color: transparent}
-:-ms-input-placeholder {color: transparent}
-input::placeholder {color: transparent}
-
-input:focus::-webkit-input-placeholder {color: #5b5983}
-input:focus:-moz-placeholder {color: #5b5983}
-input:focus::-moz-placeholder {color: #5b5983}
-input:focus:-ms-input-placeholder {color: #5b5983}
-input:focus::placeholder {color: #5b5983}
-
-label {
-  color: #999;
-  font-size: 18px;
-  position: absolute;
-  pointer-events: none;
-  left: 10px;
-  top: 15px;
-  transition: 0.2s ease all;
-  -moz-transition: 0.2s ease all;
-  -webkit-transition: 0.2s ease all;
-}
-
-input:focus ~ label, input:valid ~ label {
-  top: -15px;
-  font-size: 14px;
-  color: #5264AE;
-}
-
-.bar {
-  position: relative;
-  display: block;
-  width: 320px;
-}
-.bar:before, .bar:after {
-  content: "";
-  height: 2px;
-  width: 0;
-  bottom: 0;
-  position: absolute;
-  background: #5264AE;
-  transition: 0.2s ease all;
-  -moz-transition: 0.2s ease all;
-  -webkit-transition: 0.2s ease all;
-}
-.bar:before {
-  left: 50%;
-}
-.bar:after {
-  right: 50%;
-}
-
-/* active state */
-input:focus ~ .bar:before,
-input:focus ~ .bar:after {
-  width: 50%;
-}
-
-button {
-  font-size: 14px;
-  display: inline-block;
-  height: 36px;
-  min-width: 88px;
-  padding: 6px 16px;
-  line-height: 1.42857143;
-  text-align: center;
-  white-space: nowrap;
-  vertical-align: middle;
-  -ms-touch-action: manipulation;
-  touch-action: manipulation;
-  cursor: pointer;
-  -webkit-user-select: none;
-  -moz-user-select: none;
-  -ms-user-select: none;
-  user-select: none;
-  border:0;
-  border-radius: 2px;
-  background: #03a9f4;
-  color:#fff;
-  outline:0;
-
-  box-shadow: 0 2px 2px 0 rgba(0, 0, 0, 0.14), 
-              0 1px 5px 0 rgba(0, 0, 0, 0.12), 
-              0 3px 1px -2px rgba(0, 0, 0, 0.2);
-  transition: box-shadow 0.28s cubic-bezier(0.4, 0, 0.2, 1);
-
-}
-button:focus {
-    background: #0288d1;  
-}
-
-button:active {
-      box-shadow: 0 8px 10px 1px rgba(0, 0, 0, 0.14),
-                  0 3px 14px 2px rgba(0, 0, 0, 0.12),
-                  0 5px 5px -3px rgba(0, 0, 0, 0.4);
-}
-
-figure {
-    display:inline-block; padding:10px; margin:30px;
-    border:1px solid #ddd;
-    background:#fff;
-
-    position:relative;
-    box-shadow:0 1px 4px rgba(0,0,0,.1), 0 0 40px rgba(0,0,0,.05) inset;
-}
-
-.alert.alert-danger:empty {
-    display: none;
- }
+    <meta name="domru-base" content="{{ .HassioIngress }}">
+    <title>Вход — Умный домофон</title>
+    <style>
+        :root {
+            --bg: #f4f6f9;
+            --card: #ffffff;
+            --border: #dce1e8;
+            --text: #1b2430;
+            --muted: #5c6878;
+            --primary: #0b74de;
+            --primary-hover: #085eb5;
+            --danger-bg: #fdecec;
+            --danger-border: #f5c2c2;
+            --danger-text: #a51d2d;
+            --radius: 10px;
+        }
+        * { box-sizing: border-box; }
+        html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; line-height: 1.5; }
+        body { display: flex; align-items: center; justify-content: center; padding: 20px; }
+        .auth-card { width: 100%; max-width: 440px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 28px; box-shadow: 0 4px 18px rgba(15, 23, 42, 0.06); }
+        .auth-title { margin: 0 0 6px; font-size: 22px; font-weight: 700; }
+        .auth-sub { margin: 0 0 20px; font-size: 14px; color: var(--muted); }
+        .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; background: #eef1f6; padding: 4px; border-radius: 8px; margin-bottom: 20px; }
+        .tab-btn { border: 0; background: transparent; padding: 9px 12px; border-radius: 6px; font-size: 14px; font-weight: 600; color: var(--muted); cursor: pointer; }
+        .tab-btn.active { background: var(--card); color: var(--text); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08); }
+        .panel { display: none; }
+        .panel.active { display: block; }
+        .field { margin-bottom: 16px; }
+        .field label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; color: var(--text); }
+        .field input { width: 100%; padding: 10px 12px; font-size: 15px; border: 1px solid var(--border); border-radius: 7px; background: #fff; color: var(--text); }
+        .field input:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px rgba(11, 116, 222, 0.14); }
+        .hint { display: block; margin-top: 5px; font-size: 12px; color: var(--muted); }
+        .alert-danger { background: var(--danger-bg); border: 1px solid var(--danger-border); color: var(--danger-text); padding: 10px 12px; border-radius: 7px; font-size: 13px; margin-bottom: 16px; }
+        .alert-danger:empty { display: none; }
+        .btn { width: 100%; padding: 11px 16px; font-size: 15px; font-weight: 600; border: 0; border-radius: 7px; background: var(--primary); color: #fff; cursor: pointer; }
+        .btn:hover { background: var(--primary-hover); }
+        .footer-link { margin-top: 18px; text-align: center; font-size: 13px; }
+        .footer-link a { color: var(--primary); text-decoration: none; }
+        .footer-link a:hover { text-decoration: underline; }
     </style>
 </head>
 <body>
-    <main id="wrapper">
-        <figure>
-            <h1>Добавление аккаунта</h1>
+    <main class="auth-card">
+        <h1 class="auth-title">Добавление аккаунта</h1>
+        <p class="auth-sub">Дом.ру («Умный Дом.ру») и Электронный город («Мой Дом»)</p>
+
+        <div class="tabs" role="tablist">
+            <button type="button" class="tab-btn {{ if ne .ActiveTab "token" }}active{{ end }}" data-tab="login" role="tab" aria-selected="{{ if ne .ActiveTab "token" }}true{{ else }}false{{ end }}">Телефон / Договор</button>
+            <button type="button" class="tab-btn {{ if eq .ActiveTab "token" }}active{{ end }}" data-tab="token" role="tab" aria-selected="{{ if eq .ActiveTab "token" }}true{{ else }}false{{ end }}">По токену</button>
+        </div>
+
+        <section id="panel-login" class="panel {{ if ne .ActiveTab "token" }}active{{ end }}" role="tabpanel">
             <form action="{{ .HassioIngress }}/login" method="post">
-                <div class="group">
-                    <input type="text" required name="phone" value="{{ .Phone }}" placeholder="79991112233">
-                    <span class="bar"></span>
-                    <label>Номер телефона</label>
+                <div class="field">
+                    <label for="phone-input">Номер телефона или договора</label>
+                    <input id="phone-input" type="text" required name="phone" value="{{ .Phone }}" placeholder="+7 999 111-22-33 или номер договора" autocomplete="username">
+                    <span class="hint">Поддерживается телефон (10 или 11 цифр) и номер договора. Вход по паролю или SMS определится автоматически.</span>
                 </div>
-                <br>
                 <div class="alert alert-danger">{{ .LoginError }}</div>
-                <div class="group">
-                    <button type="submit" class="btn">Войти по номеру телефона</button>
-                </div>
+                <button type="submit" class="btn">Продолжить</button>
             </form>
-            <div style="margin-top: 12px; font-size: 14px;">
-                <a href="{{ .HassioIngress }}/">← Назад к списку аккаунтов</a>
-            </div>
-        </figure>
+        </section>
+
+        <section id="panel-token" class="panel {{ if eq .ActiveTab "token" }}active{{ end }}" role="tabpanel">
+            <form action="{{ .HassioIngress }}/login/token" method="post">
+                <div class="field">
+                    <label for="token-name">Название аккаунта (необязательно)</label>
+                    <input id="token-name" type="text" name="name" value="" placeholder="Например: Дом или Квартира" autocomplete="off">
+                </div>
+                <div class="field">
+                    <label for="token-input">Access Token</label>
+                    <input id="token-input" type="password" required name="token" value="" placeholder="Вставьте access_token" autocomplete="off">
+                    <span class="hint">Оператор, бренд и адреса определятся автоматически через API.</span>
+                </div>
+                <div class="field">
+                    <label for="refresh-input">Refresh Token (необязательно)</label>
+                    <input id="refresh-input" type="password" name="refresh_token" value="" placeholder="Если доступен" autocomplete="off">
+                </div>
+                <div class="alert alert-danger">{{ .TokenError }}</div>
+                <button type="submit" class="btn">Войти по токену</button>
+            </form>
+        </section>
+
+        <div class="footer-link">
+            <a href="{{ .HassioIngress }}/">← Назад к списку аккаунтов</a>
+        </div>
     </main>
+    <script>
+        (function() {
+            const buttons = document.querySelectorAll('.tab-btn');
+            const panels = {
+                login: document.getElementById('panel-login'),
+                token: document.getElementById('panel-token')
+            };
+            buttons.forEach(function(btn) {
+                btn.addEventListener('click', function() {
+                    const target = btn.getAttribute('data-tab');
+                    buttons.forEach(function(b) {
+                        const isActive = b.getAttribute('data-tab') === target;
+                        b.classList.toggle('active', isActive);
+                        b.setAttribute('aria-selected', isActive ? 'true' : 'false');
+                    });
+                    Object.keys(panels).forEach(function(k) {
+                        panels[k].classList.toggle('active', k === target);
+                    });
+                });
+            });
+        })();
+    </script>
 </body>
 </html>

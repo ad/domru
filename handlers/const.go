@@ -1,10 +1,6 @@
 package handlers
 
-import (
-	"fmt"
-
-	"github.com/ad/domru/config"
-)
+import "fmt"
 
 const (
 	API_HOST = "myhome.proptech.ru"
@@ -70,14 +66,26 @@ type AccountsPageData struct {
 
 type LoginPageData struct {
 	LoginError    string
+	TokenError    string
 	Phone         string
+	ActiveTab     string
 	HassioIngress string
+}
+
+type PasswordPageData struct {
+	Phone         string
+	SessionID     string
+	HassioIngress string
+	LoginError    string
 }
 
 type SMSPageData struct {
 	Phone         string
 	Index         string
 	SessionID     string
+	Address       string
+	ContractID    string
+	BrandLabel    string
 	HassioIngress string
 	LoginError    string
 }
@@ -130,23 +138,109 @@ type AccountSummary struct {
 	Primary    bool   `json:"primary"`
 }
 
+// AccountUISummary extends AccountSummary with non-secret UI status metadata.
+type AccountUISummary struct {
+	AccountSummary
+	BrandCode     string
+	BrandLabel    string
+	FCMEnabled    bool
+	FCMPhase      string
+	FCMConnected  bool
+	FCMBadgeClass string
+	FCMBadgeLabel string
+	SIPEnabled    bool
+}
+
+type DashboardEntrance struct {
+	ID               int64
+	Name             string
+	AllowOpen        bool
+	ExternalCameraID string
+}
+
+type DashboardAccessControl struct {
+	ID               int64
+	Name             string
+	AllowOpen        bool
+	ExternalCameraID string
+	Entrances        []DashboardEntrance
+}
+
+type DashboardFinances struct {
+	Available     bool
+	Blocked       bool
+	BlockType     string
+	BalanceText   string
+	AmountSumText string
+	TargetDate    string
+	Company       string
+	DaysToBlock   *int
+}
+
+type DashboardDNDItem struct {
+	Type     string
+	Name     string
+	Hint     string
+	Status   bool
+	Editable bool
+	IsRoot   bool
+}
+
+type DashboardCamera struct {
+	ID               string
+	Name             string
+	PlaceID          string
+	Source           string
+	SourceLabel      string
+	Hidden           bool
+	Archive          bool
+	PreviewAvailable bool
+	Go2RTCStream     string
+	RTSPURL          string
+}
+
+type DashboardPlace struct {
+	ID             int64
+	Address        string
+	Blocked        bool
+	Provider       string
+	Finances       DashboardFinances
+	AccessControls []DashboardAccessControl
+	DND            []DashboardDNDItem
+	DNDRootOn      bool
+	Legacy         bool
+}
+
 type AccountDashboard struct {
-	Account   config.Account
-	IsPrimary bool
-	Slug      string
-	Cameras   Cameras
-	Places    Places
-	Finances  Finances
-	Error     string
+	Account       AccountSummary
+	BrandCode     string
+	BrandLabel    string
+	FCMEnabled    bool
+	FCMPhase      string
+	FCMConnected  bool
+	FCMBadgeClass string
+	FCMBadgeLabel string
+	SIPEnabled    bool
+	IsPrimary     bool
+	Slug          string
+	Finances      DashboardFinances
+	Places        []DashboardPlace
+	Cameras       []DashboardCamera
+	FirstCameraID string
+	Error         string
 }
 
 type HomePageData struct {
+	Version       string
 	HassioIngress string
+	IsIngress     bool
 	HostIP        string
 	Port          string
 	LoginError    string
+	APIKeyEnabled bool
+	Settings      v2SettingsResponse
 	Accounts      []AccountDashboard
-	AllAccounts   []AccountSummary
+	AllAccounts   []AccountUISummary
 }
 
 type AggregatedCamera struct {

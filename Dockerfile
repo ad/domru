@@ -1,8 +1,5 @@
 FROM --platform=$BUILDPLATFORM golang:alpine AS builder
 
-ARG TARGETOS
-ARG TARGETARCH
-
 RUN apk update && apk add --no-cache ca-certificates && update-ca-certificates
 
 WORKDIR $GOPATH/src/app/
@@ -10,7 +7,11 @@ COPY . .
 COPY config.json /config.json
 RUN mkdir -p /share/domofon && chmod 700 /share/domofon && touch /share/domofon/account.json && chmod 600 /share/domofon/account.json
 
-RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -mod=vendor -ldflags='-w -s -extldflags "-static"' -a -o /go/bin/domru .
+ARG TARGETOS
+ARG TARGETARCH
+ARG TARGETVARIANT
+
+RUN CGO_ENABLED=0 GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" GOARM="$(if [ "${TARGETARCH}" = "arm" ]; then echo "${TARGETVARIANT#v}"; fi)" go build -mod=vendor -ldflags='-w -s -extldflags "-static"' -a -o /go/bin/domru .
 
 FROM scratch
 

@@ -310,3 +310,409 @@ func TestStore_ConcurrentAccess(t *testing.T) {
 		t.Fatalf("expected accounts after concurrent ops")
 	}
 }
+
+func TestAccount_DefaultsAndV2MetadataPersistence(t *testing.T) {
+	dir := t.TempDir()
+
+	// 1. Legacy v1 file defaults fcm_enabled, sip_enabled, and ha_events_enabled to true.
+	legacyPath := filepath.Join(dir, "legacy.json")
+	if err := os.WriteFile(legacyPath, []byte(`{"token":"t","refresh":"r","login":79111111111,"operator":1}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	sLegacy, migrated, err := LoadStore(legacyPath)
+	if err != nil || !migrated {
+		t.Fatalf("LoadStore legacy: migrated=%v err=%v", migrated, err)
+	}
+	accLegacy, ok := sLegacy.Primary()
+	if !ok {
+		t.Fatal("expected primary account from legacy file")
+	}
+	if !accLegacy.IsFCMEnabled() || !accLegacy.IsSIPEnabled() {
+		t.Fatalf("expected legacy defaults fcm=true sip=true, got fcm=%v sip=%v", accLegacy.IsFCMEnabled(), accLegacy.IsSIPEnabled())
+	}
+	if !sLegacy.Settings().Notifications.IsHAEventsEnabled() {
+		t.Fatalf("expected default ha_events_enabled=true")
+	}
+
+	// 2. Existing v2 file without new fields loads cleanly with defaults=true.
+	v2Path := filepath.Join(dir, "v2_minimal.json")
+	v2Minimal := `{
+		"version": "2.0",
+		"port": 18000,
+		"primary_account": "acc-1",
+		"accounts": [
+			{"id": "acc-1", "name": "Existing", "login": 79111111111, "operator": 2, "token": "t1", "refresh": "r1", "uuid": "u1", "enabled": true}
+		]
+	}`
+	if err := os.WriteFile(v2Path, []byte(v2Minimal), 0600); err != nil {
+		t.Fatal(err)
+	}
+	sMin, migrated, err := LoadStore(v2Path)
+	if err != nil || migrated {
+		t.Fatalf("LoadStore v2 minimal: migrated=%v err=%v", migrated, err)
+	}
+	accMin, ok := sMin.Get("acc-1")
+	if !ok || accMin.Token != "t1" || !accMin.IsFCMEnabled() || !accMin.IsSIPEnabled() {
+		t.Fatalf("unexpected v2 minimal account: %+v", accMin)
+	}
+
+	// 3. Full v2 metadata + settings round-trip.
+	fullPath := filepath.Join(dir, "v2_full.json")
+	s := NewStore(fullPath)
+	fcmOff := false
+	sipOn := true
+	haOff := false
+
+	added, err := s.Add(Account{
+		ID:                 "acc-full",
+		Name:               "My Home",
+		ContractID:         "c-100",
+		Login:              79222222222,
+		Operator:           1,
+		Token:              "tok",
+		RefreshToken:       "ref",
+		UUID:               "uuid-full",
+		Enabled:            true,
+		Brand:              "ntk",
+		SubscriberID:       "sub-42",
+		DeviceManufacturer: "Google",
+		DeviceModel:        "Pixel 8",
+		FCMEnabled:         &fcmOff,
+		FCMCredentials: &FCMCredentials{
+			ProjectID: "ntk-myhome",
+			Data:      json.RawMessage(`{"android_id":12345,"token":"fcm-tok"}`),
+		},
+		SIPEnabled: &sipOn,
+	})
+	if err != nil {
+		t.Fatalf("Add full account: %v", err)
+	}
+	if added.IsFCMEnabled() || !added.IsSIPEnabled() {
+		t.Fatalf("unexpected flags on added account: fcm=%v sip=%v", added.IsFCMEnabled(), added.IsSIPEnabled())
+	}
+
+	updatedSettings, err := s.UpdateSettings(func(st *Settings) {
+		st.APIKey = "super-secret-key"
+		st.Go2RTC = Go2RTCSettings{
+			Enabled:        true,
+			BaseURL:        "http://go2rtc:1984",
+			RTSPHost:       "192.168.1.50:8554",
+			Username:       "admin",
+			Password:       "pass",
+			KeepWarm:       true,
+			KeepWarmHidden: true,
+		}
+		st.Notifications = NotificationSettings{
+			WebhookURL:      "https://hooks.example.com/domru",
+			WebhookSecret:   "hmac-sec",
+			HAEventsEnabled: &haOff,
+		}
+	})
+	if err != nil {
+		t.Fatalf("UpdateSettings: %v", err)
+	}
+	if updatedSettings.Notifications.IsHAEventsEnabled() {
+		t.Fatalf("expected ha_events_enabled=false")
+	}
+
+	// Reload from disk and verify every single field.
+	reloaded, migrated, err := LoadStore(fullPath)
+	if err != nil || migrated {
+		t.Fatalf("reload full store: migrated=%v err=%v", migrated, err)
+	}
+	st := reloaded.Settings()
+	if st.APIKey != "super-secret-key" ||
+		!st.Go2RTC.Enabled ||
+		st.Go2RTC.BaseURL != "http://go2rtc:1984" ||
+		st.Go2RTC.RTSPHost != "192.168.1.50:8554" ||
+		st.Go2RTC.Username != "admin" ||
+		st.Go2RTC.Password != "pass" ||
+		!st.Go2RTC.KeepWarm ||
+		!st.Go2RTC.KeepWarmHidden ||
+		st.Notifications.WebhookURL != "https://hooks.example.com/domru" ||
+		st.Notifications.WebhookSecret != "hmac-sec" ||
+		st.Notifications.IsHAEventsEnabled() {
+		t.Fatalf("reloaded settings mismatch: %+v", st)
+	}
+
+	accReloaded, ok := reloaded.Get("acc-full")
+	if !ok {
+		t.Fatal("expected acc-full after reload")
+	}
+	if accReloaded.Brand != "ntk" ||
+		accReloaded.SubscriberID != "sub-42" ||
+		accReloaded.DeviceManufacturer != "Google" ||
+		accReloaded.DeviceModel != "Pixel 8" ||
+		accReloaded.IsFCMEnabled() ||
+		!accReloaded.IsSIPEnabled() ||
+		accReloaded.FCMCredentials == nil ||
+		accReloaded.FCMCredentials.ProjectID != "ntk-myhome" ||
+		string(accReloaded.FCMCredentials.Data) == "" {
+		t.Fatalf("reloaded account metadata mismatch: %+v", accReloaded)
+	}
+
+	// Verify deep-copy isolation: mutating returned structs does not affect Store.
+	accReloaded.FCMCredentials.ProjectID = "mutated"
+	accReloaded.FCMCredentials.Data[0] = 'X'
+	*st.Notifications.HAEventsEnabled = true
+
+	accCheck, _ := reloaded.Get("acc-full")
+	if accCheck.FCMCredentials.ProjectID != "ntk-myhome" || accCheck.FCMCredentials.Data[0] == 'X' {
+		t.Fatalf("store account was mutated via returned copy: %+v", accCheck.FCMCredentials)
+	}
+	if reloaded.Settings().Notifications.IsHAEventsEnabled() {
+		t.Fatalf("store settings were mutated via returned copy")
+	}
+
+	// Verify UpsertFromLogin preserves existing metadata when omitted on re-login.
+	reauthed, err := reloaded.UpsertFromLogin(Account{
+		Name:         "My Home",
+		ContractID:   "c-100",
+		Login:        79222222222,
+		Operator:     1,
+		Token:        "tok-2",
+		RefreshToken: "ref-2",
+		UUID:         "uuid-full",
+	})
+	if err != nil {
+		t.Fatalf("UpsertFromLogin re-auth: %v", err)
+	}
+	if reauthed.ID != "acc-full" || reauthed.Brand != "ntk" || reauthed.SubscriberID != "sub-42" ||
+		reauthed.DeviceModel != "Pixel 8" || reauthed.IsFCMEnabled() || reauthed.FCMCredentials == nil ||
+		reauthed.FCMCredentials.ProjectID != "ntk-myhome" {
+		t.Fatalf("UpsertFromLogin clobbered existing metadata: %+v", reauthed)
+	}
+}
+
+func TestStore_SettingsAndFCMCredentialsRollback(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "account.json")
+	s := NewStore(path)
+
+	acc, err := s.Add(Account{
+		Name:     "Primary",
+		Login:    79111111111,
+		Operator: 2,
+		Token:    "tok",
+		Enabled:  true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// UpdateFCMCredentials succeeds and persists.
+	creds := &FCMCredentials{
+		ProjectID: "myhome-3b9cc",
+		Data:      json.RawMessage(`{"token":"push-1"}`),
+	}
+	if err := s.UpdateFCMCredentials(acc.ID, creds); err != nil {
+		t.Fatalf("UpdateFCMCredentials: %v", err)
+	}
+	got, _ := s.Get(acc.ID)
+	if got.FCMCredentials == nil || got.FCMCredentials.ProjectID != "myhome-3b9cc" {
+		t.Fatalf("expected persisted FCM credentials, got %+v", got.FCMCredentials)
+	}
+
+	// Unknown account returns ErrAccountNotFound.
+	if err := s.UpdateFCMCredentials("missing-id", creds); !errors.Is(err, ErrAccountNotFound) {
+		t.Fatalf("expected ErrAccountNotFound, got %v", err)
+	}
+
+	// Seed initial settings.
+	if _, err := s.UpdateSettings(func(st *Settings) {
+		st.APIKey = "initial-key"
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Point backing path through a regular file so every save fails reliably (ENOTDIR).
+	blocker := filepath.Join(dir, "not-a-dir")
+	if err := os.WriteFile(blocker, []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	s.path = filepath.Join(blocker, "account.json")
+	s.mu.Unlock()
+
+	// UpdateSettings failure must roll back in-memory state.
+	if _, err := s.UpdateSettings(func(st *Settings) {
+		st.APIKey = "should-rollback"
+		st.Go2RTC.Enabled = true
+	}); err == nil {
+		t.Fatalf("expected save error for UpdateSettings on unwritable path")
+	}
+	if st := s.Settings(); st.APIKey != "initial-key" || st.Go2RTC.Enabled {
+		t.Fatalf("UpdateSettings failed to roll back: %+v", st)
+	}
+
+	// UpdateFCMCredentials failure must roll back in-memory state.
+	if err := s.UpdateFCMCredentials(acc.ID, &FCMCredentials{ProjectID: "other-project"}); err == nil {
+		t.Fatalf("expected save error for UpdateFCMCredentials on unwritable path")
+	}
+	gotAfter, _ := s.Get(acc.ID)
+	if gotAfter.FCMCredentials == nil || gotAfter.FCMCredentials.ProjectID != "myhome-3b9cc" {
+		t.Fatalf("UpdateFCMCredentials failed to roll back: %+v", gotAfter.FCMCredentials)
+	}
+
+	// Restore writable path and verify clearing credentials with nil works.
+	s.mu.Lock()
+	s.path = path
+	s.mu.Unlock()
+	if err := s.UpdateFCMCredentials(acc.ID, nil); err != nil {
+		t.Fatalf("clear FCM credentials: %v", err)
+	}
+	gotCleared, _ := s.Get(acc.ID)
+	if gotCleared.FCMCredentials != nil {
+		t.Fatalf("expected nil FCM credentials after clear, got %+v", gotCleared.FCMCredentials)
+	}
+}
+
+func TestInitStoreFromArgs_SettingsAndAccountEnvOverrides(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "account.json")
+
+	// Pre-populate account.json with persisted settings and account metadata
+	// to verify env overrides do not clobber unrelated persisted fields.
+	seed := NewStore(path)
+	if _, err := seed.Add(Account{
+		ID:                 "acc-1",
+		Name:               "Home",
+		Login:              79111111111,
+		Operator:           1,
+		Token:              "saved-token",
+		RefreshToken:       "saved-refresh",
+		UUID:               "saved-uuid",
+		Enabled:            true,
+		Brand:              "ntk",
+		SubscriberID:       "sub-1",
+		DeviceManufacturer: "Google",
+		DeviceModel:        "Pixel 9",
+		FCMCredentials:     &FCMCredentials{ProjectID: "ntk-myhome", Data: json.RawMessage(`{"k":"v"}`)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	haOff := false
+	if _, err := seed.UpdateSettings(func(st *Settings) {
+		st.Go2RTC.KeepWarmHidden = true
+		st.Notifications.HAEventsEnabled = &haOff
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("DOMRU_API_KEY", "env-api-key")
+	t.Setenv("DOMRU_WEBHOOK_URL", "https://example.org/hook")
+	t.Setenv("DOMRU_WEBHOOK_SECRET", "env-hook-secret")
+	t.Setenv("DOMRU_GO2RTC_URL", "http://127.0.0.1:1984")
+	t.Setenv("DOMRU_GO2RTC_RTSP_HOST", "127.0.0.1:8554")
+	t.Setenv("DOMRU_GO2RTC_USERNAME", "rtcuser")
+	t.Setenv("DOMRU_GO2RTC_PASSWORD", "rtcpass")
+	t.Setenv("DOMRU_GO2RTC_KEEP_WARM", "true")
+	t.Setenv("DOMRU_FCM_ENABLED", "false")
+	t.Setenv("DOMRU_SIP_ENABLED", "false")
+
+	s, err := InitStoreFromArgs([]string{"-config=" + path})
+	if err != nil {
+		t.Fatalf("InitStoreFromArgs: %v", err)
+	}
+
+	st := s.Settings()
+	if st.APIKey != "env-api-key" ||
+		st.Notifications.WebhookURL != "https://example.org/hook" ||
+		st.Notifications.WebhookSecret != "env-hook-secret" ||
+		st.Notifications.IsHAEventsEnabled() || // persisted false preserved
+		!st.Go2RTC.Enabled ||
+		st.Go2RTC.BaseURL != "http://127.0.0.1:1984" ||
+		st.Go2RTC.RTSPHost != "127.0.0.1:8554" ||
+		st.Go2RTC.Username != "rtcuser" ||
+		st.Go2RTC.Password != "rtcpass" ||
+		!st.Go2RTC.KeepWarm ||
+		!st.Go2RTC.KeepWarmHidden { // persisted true preserved
+		t.Fatalf("unexpected settings after env overrides: %+v", st)
+	}
+
+	acc, ok := s.Get("acc-1")
+	if !ok {
+		t.Fatal("expected acc-1 to remain present")
+	}
+	if acc.IsFCMEnabled() || acc.IsSIPEnabled() {
+		t.Fatalf("expected fcm=false sip=false from env, got fcm=%v sip=%v", acc.IsFCMEnabled(), acc.IsSIPEnabled())
+	}
+	if acc.Token != "saved-token" || acc.Brand != "ntk" || acc.SubscriberID != "sub-1" ||
+		acc.DeviceModel != "Pixel 9" || acc.FCMCredentials == nil || acc.FCMCredentials.ProjectID != "ntk-myhome" {
+		t.Fatalf("unrelated account fields were clobbered: %+v", acc)
+	}
+
+	// Reload with only a single env override (DOMRU_API_KEY) and verify all other
+	// persisted settings/account fields survive intact.
+	t.Setenv("DOMRU_API_KEY", "rotated-key")
+	t.Setenv("DOMRU_WEBHOOK_URL", "")
+	t.Setenv("DOMRU_WEBHOOK_SECRET", "")
+	t.Setenv("DOMRU_GO2RTC_URL", "")
+	t.Setenv("DOMRU_GO2RTC_RTSP_HOST", "")
+	t.Setenv("DOMRU_GO2RTC_USERNAME", "")
+	t.Setenv("DOMRU_GO2RTC_PASSWORD", "")
+	t.Setenv("DOMRU_GO2RTC_KEEP_WARM", "")
+	t.Setenv("DOMRU_FCM_ENABLED", "")
+	t.Setenv("DOMRU_SIP_ENABLED", "")
+
+	s2, err := InitStoreFromArgs([]string{"-config=" + path})
+	if err != nil {
+		t.Fatalf("second InitStoreFromArgs: %v", err)
+	}
+	st2 := s2.Settings()
+	if st2.APIKey != "rotated-key" ||
+		st2.Notifications.WebhookURL != "https://example.org/hook" ||
+		st2.Go2RTC.BaseURL != "http://127.0.0.1:1984" ||
+		!st2.Go2RTC.KeepWarm {
+		t.Fatalf("partial env override clobbered unrelated settings: %+v", st2)
+	}
+	acc2, _ := s2.Get("acc-1")
+	if acc2.IsFCMEnabled() || acc2.IsSIPEnabled() {
+		t.Fatalf("empty env strings clobbered persisted fcm/sip flags: fcm=%v sip=%v", acc2.IsFCMEnabled(), acc2.IsSIPEnabled())
+	}
+}
+
+func TestInitStoreFromArgs_DefaultFlagsApplyToNewAccounts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "empty.json")
+	t.Setenv("DOMRU_FCM_ENABLED", "false")
+	t.Setenv("DOMRU_SIP_ENABLED", "0")
+
+	s, err := InitStoreFromArgs([]string{"-config=" + path})
+	if err != nil {
+		t.Fatalf("InitStoreFromArgs: %v", err)
+	}
+	acc, err := s.Add(Account{Name: "Fresh", Login: 79333333333, Operator: 2, Token: "t", Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if acc.IsFCMEnabled() || acc.IsSIPEnabled() {
+		t.Fatalf("expected env defaults applied to new account, got fcm=%v sip=%v", acc.IsFCMEnabled(), acc.IsSIPEnabled())
+	}
+}
+
+func TestStore_ConcurrentSettingsAndCredentials(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "account.json")
+	s := NewStore(path)
+	acc, err := s.Add(Account{Name: "A", Login: 79000000001, Operator: 2, Token: "t0", Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Add(1)
+		go func(n int) {
+			defer wg.Done()
+			_ = s.Settings()
+			_, _ = s.UpdateSettings(func(st *Settings) {
+				st.Go2RTC.KeepWarm = n%2 == 0
+			})
+			_ = s.UpdateFCMCredentials(acc.ID, &FCMCredentials{
+				ProjectID: "myhome-3b9cc",
+				Data:      json.RawMessage(`{"seq":1}`),
+			})
+			_, _ = s.Get(acc.ID)
+		}(i)
+	}
+	wg.Wait()
+}

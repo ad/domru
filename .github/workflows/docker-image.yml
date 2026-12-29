@@ -33,8 +33,10 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: lowercase repository owner name
+      - name: Read version and lowercase repository owner
         run: |
+          ADDON_VERSION=$(jq -er '.version' domofon/config.json)
+          echo "ADDON_VERSION=${ADDON_VERSION}" >>${GITHUB_ENV}
           echo "GITHUB_REPOSITORY_OWNER_LOWERED=$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')" >>${GITHUB_ENV}
 
       - name: Build and push Docker image
@@ -43,4 +45,6 @@ jobs:
           context: .
           platforms: linux/amd64,linux/arm64,linux/arm/v7,linux/arm/v6,linux/386
           push: true
-          tags: ghcr.io/${{ env.GITHUB_REPOSITORY_OWNER_LOWERED }}/${{ env.DOCKER_IMAGE_NAME }}:${{ env.DOCKER_IMAGE_TAG }}
+          tags: |
+            ghcr.io/${{ env.GITHUB_REPOSITORY_OWNER_LOWERED }}/${{ env.DOCKER_IMAGE_NAME }}:${{ env.ADDON_VERSION }}
+            ghcr.io/${{ env.GITHUB_REPOSITORY_OWNER_LOWERED }}/${{ env.DOCKER_IMAGE_NAME }}:${{ env.DOCKER_IMAGE_TAG }}

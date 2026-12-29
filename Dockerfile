@@ -4,7 +4,7 @@ RUN apk update && apk add --no-cache ca-certificates && update-ca-certificates
 
 WORKDIR $GOPATH/src/app/
 COPY . .
-COPY config.json /config.json
+COPY domofon/config.json /config.json
 RUN mkdir -p /share/domofon && chmod 700 /share/domofon && touch /share/domofon/account.json && chmod 600 /share/domofon/account.json
 
 ARG TARGETOS
@@ -41,7 +41,8 @@ LABEL \
     org.label-schema.build-date=${BUILD_DATE} \
     org.label-schema.name="Domofon addon" \
     org.label-schema.schema-version="1.0" \
-    org.label-schema.usage="https://gitlab.com/ad/domru/-/blob/master/README.md" \
+    org.label-schema.usage="https://github.com/ad/domru/blob/master/README.md" \
     org.label-schema.vcs-ref=${BUILD_REF} \
     org.label-schema.vcs-url="https://github.com/ad/domru/" \
-    org.label-schema.vendor="HomeAssistant add-ons by ad"
+    org.label-schema.vendor="HomeAssistant add-ons by ad" \
+    org.opencontainers.image.source="https://github.com/ad/domru"

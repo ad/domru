@@ -5,7 +5,6 @@ RUN apk update && apk add --no-cache ca-certificates && update-ca-certificates
 WORKDIR $GOPATH/src/app/
 COPY . .
 COPY domofon/config.json /config.json
-RUN mkdir -p /share/domofon && chmod 700 /share/domofon && touch /share/domofon/account.json && chmod 600 /share/domofon/account.json
 
 ARG TARGETOS
 ARG TARGETARCH
@@ -13,18 +12,21 @@ ARG TARGETVARIANT
 
 RUN CGO_ENABLED=0 GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" GOARM="$(if [ "${TARGETARCH}" = "arm" ]; then echo "${TARGETVARIANT#v}"; fi)" go build -mod=vendor -ldflags='-w -s -extldflags "-static"' -a -o /go/bin/domru .
 
-FROM scratch
+FROM alpine:latest
 
 ARG BUILD_DATE
 ARG BUILD_REF
 ARG TARGETARCH
 
-COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
-COPY --from=builder /etc/passwd /etc/passwd
-COPY --from=builder /etc/group /etc/group
+RUN apk add --no-cache ca-certificates ffmpeg \
+    && update-ca-certificates \
+    && mkdir -p /share/domofon \
+    && chmod 700 /share/domofon \
+    && touch /share/domofon/account.json \
+    && chmod 600 /share/domofon/account.json
+
 COPY --from=builder /go/bin/domru /go/bin/domru
 COPY --from=builder /config.json /config.json
-COPY --from=builder /share/domofon/account.json /share/domofon/account.json
 
 EXPOSE 18000
 
